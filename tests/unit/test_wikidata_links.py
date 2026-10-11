@@ -133,3 +133,15 @@ async def test_current_reads_the_edge():
     assert await links.current(driver, None, "Lobbyist", "1-23") == links.Link("Q9", "exact:P2657")
     result.single = AsyncMock(return_value=None)
     assert await links.current(driver, None, "Lobbyist", "1-23") is None
+
+
+@pytest.mark.asyncio
+async def test_labelled_leaves_places_out_for_companies(monkeypatch):
+    select = AsyncMock(return_value=[])
+    monkeypatch.setattr(mirror, "select", select)
+    await mirror.labelled(["blumenthal"], "Q32", places=False)
+    company_query = select.call_args.args[0]
+    await mirror.labelled(["blumenthal"], "Q32", places=True)
+    authority_query = select.call_args.args[0]
+    assert "Q486972" in company_query and "P1082" in company_query
+    assert "Q486972" not in authority_query and "P1082" not in authority_query

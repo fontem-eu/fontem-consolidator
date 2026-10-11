@@ -162,3 +162,18 @@ async def test_a_lobbyist_is_matched_on_its_title():
                                           "detail_country_iso": "CZE", "disclosure_id": "x"})
     [cand] = await _find(entity, labelled=[("Q12016588", "Arnika - Citizens Support Centre")])
     assert cand.entity.id == "Q12016588"
+
+
+@pytest.mark.asyncio
+async def test_only_authorities_may_be_matched_to_a_place():
+    hammaro = Entity("Authority", "a1", {"name": "Hammarö kommun", "country": "SWE"})
+    for entity, places in ((CHIESI, False), (hammaro, True)):
+        labelled = AsyncMock(return_value=[])
+        with patch("src.consolidator.neo4j.client.get_driver", AsyncMock(return_value=object())), \
+                patch.object(links, "current", AsyncMock(return_value=None)), \
+                patch.object(links, "is_active", AsyncMock(return_value=True)), \
+                patch.object(mirror, "items_for", AsyncMock(return_value={})), \
+                patch.object(mirror, "country_item", AsyncMock(return_value="Q34")), \
+                patch.object(mirror, "labelled", labelled):
+            await WikidataLink().find_candidates(entity)
+        assert labelled.call_args.kwargs["places"] is places

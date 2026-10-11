@@ -91,6 +91,20 @@ NOT_AN_ORGANISATION = (
     "Q5",         # human
 )
 
+#: Settlements, which an authority may be (a municipality is its town's
+#: item) and a company or a lobby group never is. On shared, the first
+#: single-word company matched by name, "BLUMENTHAL" (LUX), was linked to
+#: Blumenthal, a village in Luxembourg (2026-10-11).
+A_PLACE = (
+    "Q486972",   # human settlement
+    "Q532",      # village
+    "Q3957",     # town
+    "Q515",      # city
+    "Q1549591",  # big city
+    "Q5084",     # hamlet
+    "Q3257686",  # locality
+)
+
 _countries: dict[str, str | None] = {}
 
 
@@ -106,19 +120,26 @@ async def country_item(alpha3: str | None) -> str | None:
     return _countries[code]
 
 
-async def labelled(words: list[str], country: str) -> list[tuple[str, str]]:
+async def labelled(words: list[str], country: str, *,
+                   places: bool = True) -> list[tuple[str, str]]:
     """(qid, label) for items in ``country`` whose label holds every word.
 
     Full-text on rdfs:label. Aliases were measured too and dropped: the
     UNION over skos:altLabel timed out on nearly every query.
+
+    ``places=False`` also leaves out settlements and anything with a
+    population (P1082) — for companies and lobby groups, which are never
+    a place.
     """
     expr = " AND ".join(_literal(w.lower()) for w in words)
-    blocked = " ".join(f"<{ENTITY}{q}>" for q in NOT_AN_ORGANISATION)
+    blocked = NOT_AN_ORGANISATION if places else NOT_AN_ORGANISATION + A_PLACE
+    classes = " ".join(f"<{ENTITY}{q}>" for q in blocked)
+    no_population = "" if places else f"FILTER NOT EXISTS {{ ?i <{WDT}P1082> ?pop }} "
     query = (
         f"SELECT DISTINCT ?i ?l WHERE {{ ?i <{LABEL}> ?l . "
         f"?l bif:contains '{expr}' . ?i <{WDT}P17> <{ENTITY}{country}> "
-        f"FILTER NOT EXISTS {{ ?i <{WDT}P31> ?t . VALUES ?t {{ {blocked} }} }} "
-        f"}} LIMIT 200"
+        f"FILTER NOT EXISTS {{ ?i <{WDT}P31> ?t . VALUES ?t {{ {classes} }} }} "
+        f"{no_population}}} LIMIT 200"
     )
     out = []
     for row in await select(query):
