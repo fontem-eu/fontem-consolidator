@@ -11,8 +11,10 @@ import httpx
 
 from src.config import settings
 
-WDT = "http://www.wikidata.org/prop/direct/"
-ENTITY = "http://www.wikidata.org/entity/"
+# RDF namespaces, not endpoints: Wikidata mints its IRIs with http://, and
+# an https:// spelling would match nothing in the store.
+WDT = "http://www.wikidata.org/prop/direct/"  # NOSONAR
+ENTITY = "http://www.wikidata.org/entity/"  # NOSONAR
 
 #: More items than this for one entity's identifiers is not a match, it
 #: is a data problem; the cap only bounds the response.
@@ -34,7 +36,7 @@ def qid_of(iri: str) -> str | None:
     if not iri.startswith(ENTITY):
         return None
     qid = iri[len(ENTITY):]
-    return qid if qid[:1] == "Q" and qid[1:].isdigit() else None
+    return qid if qid.startswith("Q") and qid[1:].isdigit() else None
 
 
 async def select(query: str) -> list[dict]:

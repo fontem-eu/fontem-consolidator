@@ -108,8 +108,10 @@ class Settings(BaseSettings):
     wikidata_enabled: bool = False
     # The mirror lives only in prod Virtuoso, so every environment reads it
     # there. Read-only, public reference data: nothing writes through this.
+    # Plain http inside the cluster, as for every in-cluster service here:
+    # the hop is pod to pod and there is no TLS terminator to speak to.
     wikidata_sparql_url: str = (
-        "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"
+        "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"  # NOSONAR
     )
     wikidata_timeout_s: float = 10.0
 
