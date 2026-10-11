@@ -76,7 +76,10 @@ async def _by_name(entity: Entity) -> tuple[str, str, float] | None:
         entity.properties.get(_COUNTRY.get(entity.entity_type, "country")))
     if not country:
         return None
-    match = names.best(norm, await mirror.labelled(words, country), threshold)
+    # An authority may be a place (a municipality is its town's item); a
+    # company or a lobby group never is.
+    places = entity.entity_type == "Authority"
+    match = names.best(norm, await mirror.labelled(words, country, places=places), threshold)
     if match is None:
         return None
     qid, score = match
