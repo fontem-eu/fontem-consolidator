@@ -38,7 +38,13 @@ from src.consolidator.rules.base import Candidate, Decision
 
 #: Outcomes a rule decision is recorded for: each one changed the graph
 #: or published something. See actions.execute for the full set.
-RECORDED_OUTCOMES = frozenset({"auto_assert", "auto_link", "flag", "conflict"})
+RECORDED_OUTCOMES = frozenset({"auto_assert", "auto_link", "flag", "conflict",
+                               "wiki_link", "wiki_unlink"})
+
+
+class AuditUnavailable(RuntimeError):
+    """Postgres could not be asked. Callers that gate on a past decision
+    change nothing rather than guess."""
 
 SCHEMA_SQL = """
 CREATE SCHEMA IF NOT EXISTS consolidation;
@@ -195,6 +201,30 @@ async def record_review(  # pylint: disable=too-many-arguments
         return row["decision_id"]
     await asyncio.to_thread(_insert, row)
     return row["decision_id"]
+
+
+async def is_rejected(*, decision_type: str, entity_type: str,
+                      source_id: str, target_id: str) -> bool:
+    """Whether a reviewer recorded ``decision_type`` for exactly this pair.
+
+    Human decisions are never pruned, so a rejection holds for good. The
+    (entity_type, source_id) index answers it. Without EVENTS_DATABASE_URL
+    (unit tests, dev) nothing was ever recorded, so nothing is rejected.
+    """
+    if not _store.configured():
+        return False
+    sql = ("SELECT 1 FROM consolidation.decision_log WHERE origin = 'human' "
+           "AND decision_type = %s AND entity_type = %s AND source_id = %s "
+           "AND target_id = %s LIMIT 1")
+    params = (decision_type, entity_type, source_id, target_id)
+
+    def _select(conn) -> bool:
+        return conn.execute(sql, params).fetchone() is not None
+
+    try:
+        return await asyncio.to_thread(_store.run, _select)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        raise AuditUnavailable(str(exc)) from exc
 
 
 # Filters of GET /decisions, one per query parameter.

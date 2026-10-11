@@ -100,5 +100,20 @@ class Settings(BaseSettings):
     # the rule silently abstained on every Authority for 52 days.)
     embedding_cosine_accepted_encoders: str = ""
 
+    # Wikidata linking: HAS_WIKI from Company / Authority / Lobbyist to the
+    # item they are (gitops docs/roadmap/wikidata-enrichment.md).
+    #
+    # Off unless an environment turns it on. Prod renders this chart from
+    # main, so a default of True would start linking there on merge.
+    wikidata_enabled: bool = False
+    # The mirror lives only in prod Virtuoso, so every environment reads it
+    # there. Read-only, public reference data: nothing writes through this.
+    # Plain http inside the cluster, as for every in-cluster service here:
+    # the hop is pod to pod and there is no TLS terminator to speak to.
+    wikidata_sparql_url: str = (
+        "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"  # NOSONAR
+    )
+    wikidata_timeout_s: float = 10.0
+
 
 settings = Settings()

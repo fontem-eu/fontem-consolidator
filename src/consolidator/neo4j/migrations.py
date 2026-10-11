@@ -58,6 +58,12 @@ INDEX_CYPHER = [
     "FOR (c:Company) ON (c.last_consolidated_at)",
     "CREATE INDEX authority_last_consolidated IF NOT EXISTS "
     "FOR (a:Authority) ON (a.last_consolidated_at)",
+    # The sweeper rotates Lobbyist too, for the Wikidata rule alone.
+    "CREATE INDEX lobbyist_last_consolidated IF NOT EXISTS "
+    "FOR (l:Lobbyist) ON (l.last_consolidated_at)",
+    # HAS_WIKI targets. Every link MERGEs its item by qid; unindexed, each
+    # MERGE scans every item linked so far.
+    "CREATE INDEX wikidata_item_qid IF NOT EXISTS FOR (w:WikidataItem) ON (w.qid)",
     # lei / cik / vat: the three hard-identifier dedup rules
     # (_ExactIdRule subclasses) each run
     #     MATCH (c:Company) WHERE c.<id> = $value AND c.gmr_id <> $self_id

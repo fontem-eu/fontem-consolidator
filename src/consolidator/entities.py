@@ -8,6 +8,8 @@ _ID_KEY_BY_TYPE: dict[str, str] = {
     "Company": "gmr_id",
     "Authority": "authority_id",
     "Contract": "ted_notice_id",
+    # EU Transparency Register entries. Only the Wikidata rule reads them.
+    "Lobbyist": "disclosure_id",
 }
 
 

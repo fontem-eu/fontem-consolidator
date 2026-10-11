@@ -289,7 +289,7 @@ async def consolidate(  # pylint: disable=too-many-arguments,too-many-locals,too
 
 # Each branch maps one outcome to one summary label — flattening into
 # a dict would just hide the priority ordering (merge > link > conflict
-# > flag/reflag > enrich > noop) that this if-ladder makes explicit.
+# > flag/reflag > enrich > wikidata > noop) that this if-ladder makes explicit.
 def _summarize(decisions: list[dict]) -> str:  # pylint: disable=too-many-return-statements
     if not decisions:
         return "no_match"
@@ -303,4 +303,6 @@ def _summarize(decisions: list[dict]) -> str:  # pylint: disable=too-many-return
         return "flagged"
     if any(d["outcome"] == "enrich" for d in decisions):
         return "enriched"
+    if any(d["outcome"] in ("wiki_link", "wiki_unlink") for d in decisions):
+        return "wikidata"
     return "noop"

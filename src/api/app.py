@@ -13,6 +13,7 @@ from src.api.routes.fiscal_id import router as fiscal_id_router
 from src.api.routes.relationships import router as relationships_router
 from src.api.routes.resolve import router as resolve_router
 from src.api.routes.webhooks import router as webhooks_router
+from src.api.routes.wikidata import router as wikidata_router
 from src.config import settings
 from src.consolidator.neo4j import client as neo4j_client
 from src.consolidator.neo4j import migrations
@@ -38,6 +39,7 @@ app.include_router(fiscal_id_router)
 app.include_router(relationships_router)
 app.include_router(resolve_router)
 app.include_router(webhooks_router)
+app.include_router(wikidata_router)
 
 
 @app.get("/health")

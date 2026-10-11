@@ -114,6 +114,15 @@ spec:
             # both stores; the per-label rates above stay as ceilings.
             - name: SWEEP_CONCURRENCY
               value: "{{ .Values.sweepConcurrency | default 1 }}"
+            # Wikidata linking (HAS_WIKI, wikidata/rule.py). Off unless the
+            # environment's values turn it on: prod renders this chart from
+            # main, so the default must be the safe one.
+            - name: CONSOLIDATOR_WIKIDATA_ENABLED
+              value: "{{ .Values.wikidataEnabled | default false }}"
+            # Labels the sweep rotates over. Lobbyist is only worth adding
+            # with wikidataEnabled: no other rule reads it.
+            - name: SWEEP_LABELS
+              value: "{{ .Values.sweepLabels | default "Company,Authority" }}"
             - name: METRICS_PORT
               value: "9100"
           resources:

@@ -81,7 +81,7 @@ def test_no_consolidator_rule_targets_sanctioned_entity():
 
 
 def test_no_consolidator_rule_writes_sanctioned_action():
-    """The Action literal allows {merge, link, flag, noop, enrich}. If
+    """The Action literal allows {merge, link, flag, noop, enrich, wikilink}. If
     someone widens it to include 'sanction' (or similar), this test
     ensures the regression-case suite is updated alongside."""
     from src.consolidator.rules.base import Action  # pylint: disable=import-outside-toplevel
@@ -90,7 +90,10 @@ def test_no_consolidator_rule_writes_sanctioned_action():
     allowed = set(getattr(Action, "__args__", ()))
     # The set is small and stable; pin it so widening it forces a
     # deliberate code-review touch.
-    assert allowed == {"merge", "link", "flag", "noop", "enrich"}, (
+    # "wikilink" (2026-10-11) writes HAS_WIKI to a Wikidata item for
+    # Company / Authority / Lobbyist only; it never asserts identity and
+    # no rule using it targets SanctionedEntity (pinned above).
+    assert allowed == {"merge", "link", "flag", "noop", "enrich", "wikilink"}, (
         f"Action literal changed to {allowed}. If a sanction-specific "
         "action is being added, also extend test_sanctions_regression.py "
         "with a parametrized case-by-case guard against SANCTION_REGRESSION_CASES."
