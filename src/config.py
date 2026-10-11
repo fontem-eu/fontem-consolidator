@@ -114,6 +114,12 @@ class Settings(BaseSettings):
         "http://virtuoso.fontem-prod.svc.cluster.local:8890/sparql"  # NOSONAR
     )
     wikidata_timeout_s: float = 10.0
+    # The name lane links an entity with no register-number match to the
+    # one item in its country whose label matches its name this closely.
+    # 0.92: at it, 98% of links named the right item in calibration against
+    # register-number ground truth (2026-10-11, wikidata/names.py). Above
+    # 1 switches the lane off.
+    wikidata_fuzzy_threshold: float = 0.92
 
 
 settings = Settings()

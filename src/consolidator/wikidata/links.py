@@ -86,3 +86,25 @@ async def apply(  # pylint: disable=too-many-arguments
             id=entity_id, qid=qid, method=method, score=score,
         )
     return "wiki_link"
+
+
+async def is_active(driver: AsyncDriver, database: str | None,
+                    entity_type: str, entity_id: str) -> bool:
+    """Whether the name lane should look for this entity at all.
+
+    Authorities and lobbyists always. A company only when it won a contract
+    or filed something (a grant, a lobbying declaration): the ~5M register-
+    only companies get exact matching alone, because nobody reads their
+    pages and their names are where a name match goes wrong most.
+    """
+    if entity_type != "Company":
+        return entity_type in LINKABLE
+    async with driver.session(database=database) as session:
+        result = await session.run(
+            "MATCH (c:Company {gmr_id: $id}) "
+            "RETURN EXISTS { (c)<-[:AWARDED_TO]-() } "
+            "    OR EXISTS { (c)<-[:FILED_BY]-() } AS active",
+            id=entity_id,
+        )
+        record = await result.single()
+    return bool(record and record["active"])

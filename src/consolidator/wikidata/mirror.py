@@ -75,3 +75,54 @@ async def items_for(pairs: list[tuple[str, str]]) -> dict[str, set[str]]:
         if qid:
             found.setdefault(qid, set()).add(row["p"]["value"])
     return found
+
+
+LABEL = "http://www.w3.org/2000/01/rdf-schema#label"  # NOSONAR
+
+#: Item classes a public body or a company is never: buildings and people.
+#: Without this a "Mairie de X" matched the town-hall building rather than
+#: the municipal administration in 12 of 27 wrong authority links
+#: (calibration, 2026-10-11).
+NOT_AN_ORGANISATION = (
+    "Q13226383",  # facility
+    "Q41176",     # building
+    "Q543654",    # town hall
+    "Q811979",    # architectural structure
+    "Q5",         # human
+)
+
+_countries: dict[str, str | None] = {}
+
+
+async def country_item(alpha3: str | None) -> str | None:
+    """The Wikidata item of a country, by its ISO alpha-3 code (P298)."""
+    if not alpha3 or not alpha3.isalpha() or len(alpha3) != 3:
+        return None
+    code = alpha3.upper()
+    if code not in _countries:
+        rows = await select(
+            f"SELECT ?c WHERE {{ ?c <{WDT}P298> {_literal(code)} }} LIMIT 1")
+        _countries[code] = qid_of(rows[0]["c"]["value"]) if rows else None
+    return _countries[code]
+
+
+async def labelled(words: list[str], country: str) -> list[tuple[str, str]]:
+    """(qid, label) for items in ``country`` whose label holds every word.
+
+    Full-text on rdfs:label. Aliases were measured too and dropped: the
+    UNION over skos:altLabel timed out on nearly every query.
+    """
+    expr = " AND ".join(_literal(w.lower()) for w in words)
+    blocked = " ".join(f"<{ENTITY}{q}>" for q in NOT_AN_ORGANISATION)
+    query = (
+        f"SELECT DISTINCT ?i ?l WHERE {{ ?i <{LABEL}> ?l . "
+        f"?l bif:contains '{expr}' . ?i <{WDT}P17> <{ENTITY}{country}> "
+        f"FILTER NOT EXISTS {{ ?i <{WDT}P31> ?t . VALUES ?t {{ {blocked} }} }} "
+        f"}} LIMIT 200"
+    )
+    out = []
+    for row in await select(query):
+        qid = qid_of(row["i"]["value"])
+        if qid:
+            out.append((qid, row["l"]["value"]))
+    return out
