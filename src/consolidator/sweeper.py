@@ -184,7 +184,19 @@ def _classify(result: engine.ConsolidationResult) -> str:
         return "conflict"
     if "flag" in outcomes:
         return "flagged"
+    if outcomes & {"wiki_link", "wiki_unlink"}:
+        return "wikidata"
     return "noop"
+
+
+#: The property that says a node is a named entity worth sweeping. Lobbyist
+#: (a Transparency Register entry) calls it ``title``; every other label
+#: ``name``. Interpolated into Cypher, so it comes from this table only.
+_NAME_PROPERTY: dict[str, str] = {"Lobbyist": "title"}
+
+
+def _named(label: str) -> str:
+    return f"n.{_NAME_PROPERTY.get(label, 'name')} IS NOT NULL"
 
 
 # Both rotation queries order by the bare property, with IS NOT NULL, so
@@ -200,7 +212,7 @@ async def _page_stalest(
 ) -> list[str]:
     query = (
         f"MATCH (n:{label}) "
-        "WHERE n.last_consolidated_at IS NOT NULL AND n.name IS NOT NULL "
+        f"WHERE n.last_consolidated_at IS NOT NULL AND {_named(label)} "
         f"RETURN n.{key} AS id "
         "ORDER BY n.last_consolidated_at ASC "
         "LIMIT $page"
@@ -219,7 +231,7 @@ async def _page_unstamped(
     they are everywhere) and a full scan only when there are few."""
     query = (
         f"MATCH (n:{label}) "
-        "WHERE n.last_consolidated_at IS NULL AND n.name IS NOT NULL "
+        f"WHERE n.last_consolidated_at IS NULL AND {_named(label)} "
         f"RETURN n.{key} AS id "
         "LIMIT $page"
     )
@@ -235,7 +247,7 @@ async def _measure_lag(driver: AsyncDriver, database: str, label: str) -> float:
     the index; sweep_label reports them itself."""
     query = (
         f"MATCH (n:{label}) "
-        "WHERE n.last_consolidated_at IS NOT NULL AND n.name IS NOT NULL "
+        f"WHERE n.last_consolidated_at IS NOT NULL AND {_named(label)} "
         "WITH n ORDER BY n.last_consolidated_at ASC LIMIT 1 "
         "RETURN duration.inSeconds(n.last_consolidated_at, datetime()).seconds AS lag"
     )

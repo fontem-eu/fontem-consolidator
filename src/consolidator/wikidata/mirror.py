@@ -1,0 +1,75 @@
+"""Read-only lookups against the Wikidata mirror in prod Virtuoso.
+
+The mirror is public reference data that exists only in prod, so every
+environment reads it there (settings.wikidata_sparql_url). Nothing here
+writes. Both copies of an item answer — the bulk load and the live-updated
+graph — so results are de-duplicated by QID.
+"""
+from __future__ import annotations
+
+import httpx
+
+from src.config import settings
+
+WDT = "http://www.wikidata.org/prop/direct/"
+ENTITY = "http://www.wikidata.org/entity/"
+
+#: More items than this for one entity's identifiers is not a match, it
+#: is a data problem; the cap only bounds the response.
+MAX_ROWS = 50
+
+
+class MirrorUnavailable(RuntimeError):
+    """The mirror did not answer. Callers change nothing on this."""
+
+
+def _literal(value: str) -> str:
+    """A SPARQL string literal. Callers pass register numbers, which
+    never need escaping; this is the backstop, not the validation."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def qid_of(iri: str) -> str | None:
+    """``Q81230`` from its entity IRI; None for anything else."""
+    if not iri.startswith(ENTITY):
+        return None
+    qid = iri[len(ENTITY):]
+    return qid if qid[:1] == "Q" and qid[1:].isdigit() else None
+
+
+async def select(query: str) -> list[dict]:
+    """Run a SELECT and return its bindings."""
+    try:
+        async with httpx.AsyncClient(timeout=settings.wikidata_timeout_s) as client:
+            resp = await client.post(
+                settings.wikidata_sparql_url,
+                data={"query": query},
+                headers={"Accept": "application/sparql-results+json"},
+            )
+            resp.raise_for_status()
+            return resp.json()["results"]["bindings"]
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        raise MirrorUnavailable(f"{type(exc).__name__}: {exc}") from exc
+
+
+async def items_for(pairs: list[tuple[str, str]]) -> dict[str, set[str]]:
+    """QID -> the properties that named it, for every item holding any of
+    the given (property, value) pairs."""
+    if not pairs:
+        return {}
+    # One UNION branch per pair, each with a constant property and value,
+    # so Virtuoso answers every branch from its (P, O) index. The same
+    # lookup written as VALUES (?p ?v) over a variable property took
+    # 0.3-0.6 s and timed out under the sweeper's concurrency; this takes
+    # ~30 ms (measured on prod, 2026-10-11).
+    branches = " UNION ".join(
+        f"{{ ?item <{WDT}{p}> {_literal(v)} . BIND({_literal(p)} AS ?p) }}"
+        for p, v in pairs
+    )
+    query = f"SELECT DISTINCT ?item ?p WHERE {{ {branches} }} LIMIT {MAX_ROWS}"
+    found: dict[str, set[str]] = {}
+    for row in await select(query):
+        qid = qid_of(row["item"]["value"])
+        if qid:
+            found.setdefault(qid, set()).add(row["p"]["value"])
+    return found

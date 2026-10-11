@@ -48,6 +48,7 @@ from neo4j import AsyncDriver
 from src.config import settings
 from src.consolidator import audit, eventlog
 from src.consolidator.rules.base import Decision
+from src.consolidator.wikidata import links as wikidata_links
 
 _ID_KEY_BY_LABEL: dict[str, str] = {
     "Company": "gmr_id",
@@ -144,6 +145,17 @@ async def execute(
     if decision.action == "enrich":
         await _enrich(driver, database, decision=decision)
         return "enrich"
+
+    if decision.action == "wikilink":
+        # A link to an external item, not an equivalence: HAS_WIKI, never
+        # SAME_AS (see wikidata/links.py for why).
+        return await wikidata_links.apply(
+            driver, database,
+            entity_type=decision.entity_type, entity_id=decision.source_id,
+            qid=decision.details.get("qid"),
+            method=decision.details.get("method"),
+            score=decision.confidence,
+        )
 
     return "noop"
 

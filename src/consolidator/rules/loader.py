@@ -23,6 +23,7 @@ from src.consolidator.rules.gds.node_similarity import (
     GdsNodeSimilarityCompany,
 )
 from src.consolidator.rules.registry import register
+from src.consolidator.wikidata.rule import WikidataLink
 
 
 # Idempotency flag for the at-startup load — keeping it lowercase
@@ -62,3 +63,6 @@ def load_all() -> None:
     register(EmbeddingCosineSameAuthority())
     register(FuzzyNameSameCountryAuthority())
     register(GdsNodeSimilarityAuthority())
+    # Company, Authority, Lobbyist -> their Wikidata item (HAS_WIKI). Off
+    # unless settings.wikidata_enabled; see wikidata/rule.py.
+    register(WikidataLink())
