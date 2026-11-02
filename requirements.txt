@@ -3,7 +3,7 @@ fastapi==0.143.5
 # would otherwise allow releases with known CVEs. 0.52.1 sat here long
 # after six HIGH advisories were fixed in later releases; 1.6.0 is what
 # fontem-api runs with the same fastapi.
-starlette==1.8.0
+starlette==1.9.0
 # Explicit anyio pin for the same reason: starlette and httpx only bound it
 # from below, and 4.9.0 (resolved under the exact pins above) carries
 # PYSEC-2026-4025 (TLS host name spoofing), fixed in 4.14.2.
