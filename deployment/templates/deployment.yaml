@@ -7,7 +7,7 @@ metadata:
     app: fontem-consolidator
     {{- if .Values.chaos }}{{- if .Values.chaos.enabled }}
     # kube-monkey reads these from the Deployment's own labels. They lived on
-    # the pod template for months, where kube-monkey never looks, so nothing
+    # the pod template for months, where it doesn't read them, so nothing
     # was ever eligible — the monkey looked armed and killed nothing.
     #
     # Off unless a values file turns it on. Production inherits this same
@@ -40,6 +40,12 @@ spec:
     metadata:
       labels:
         app: fontem-consolidator
+        {{- if .Values.chaos }}{{- if .Values.chaos.enabled }}
+        # kube-monkey picks its Deployments from the labels above, then finds
+        # the pods to kill by this one. Without it every kill logged "has no
+        # running pods" and nothing died.
+        kube-monkey/identifier: fontem-consolidator
+        {{- end }}{{- end }}
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
