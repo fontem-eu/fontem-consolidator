@@ -9,6 +9,8 @@ Pipeline:
   3. Compute Jaro-Winkler similarity on the normalised pair.
   4. Skip if hard identifiers disagree (different valid LEI / CIK / VAT) —
      those pairs are definitely different entities, no point flagging.
+     Skip too when the names carry different numbers ("Sector 2" / "Sector
+     6"): a number in a name is an identifier, not a typo.
   5. Emit :SAME_AS at the actual similarity score (not clamped) when
      sim >= settings.fuzzy_name_threshold.
 """
@@ -185,6 +187,45 @@ def _shared_prefix_ok(a: str, b: str, threshold: float) -> bool:
     return JaroWinkler.normalized_similarity(rest_a, rest_b) >= threshold
 
 
+#: A lot / part / supplier number that tender notices glue to the supplier's
+#: name ("TEKNOSERVICE, S.L. Lote 16", "Neuca S.A.-cz.1", "Część 2 -
+#: ELPIS TRADE", "Wykonawca nr 2: JM Data", "fournisseur 1 : …"). It says
+#: which part of a tender the firm won, not which firm it is, so it is
+#: removed before numbers are compared.
+_LOT_MARKER = re.compile(
+    r"(?i)\b(?:lot(?:e|to|s)?|los|cz(?:ęść|eść|esc|esć)?|część|czesc|part(?:ie)?|"
+    r"wykonawca\s+nr|fournisseur)\b\.?\s*(?:n[º°o]\.?\s*)?[:#\-–]?\s*\d+",
+    re.UNICODE,
+)
+_DIGITS = re.compile(r"\d+")
+
+
+def _numbers(name: str) -> set[str]:
+    """The numbers in a name, lot markers left out, leading zeros kept."""
+    return set(_DIGITS.findall(_LOT_MARKER.sub(" ", name or "")))
+
+
+def _numbers_agree(name_a: str, name_b: str) -> bool:
+    """Do two names that both carry numbers carry the same ones?
+
+    Jaro-Winkler cannot tell "SECTORUL 2 AL MUNICIPIULUI BUCURESTI" from
+    "SECTORUL 6 …" (0.978), "UAB GG LTU S2" from "… S22", or two housing
+    associations at Lembitu pst 15 and 16 (0.992): one character apart is
+    near-identical to it, and to a reader those are different bodies. The
+    2026-11-22 Recovery Fund load asserted 10 such pairs among 73, and the
+    shared graph held 605 fuzzy edges between names with different numbers
+    (schools "N 1" / "N 2", hospitals "1" / "10 Wojskowy Szpital").
+
+    A name with no number, or numbers one side only adds to the other
+    ("Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17, 00-203" / "…
+    Bonifraterska 17,"), is left to the score.
+    """
+    na, nb = _numbers(name_a), _numbers(name_b)
+    if not na or not nb:
+        return True
+    return na <= nb or nb <= na
+
+
 class FuzzyNameSameCountry(Rule):
     name = "fuzzy_name_same_country"
     description = (
@@ -257,6 +298,8 @@ class FuzzyNameSameCountry(Rule):
             if sim < threshold:
                 continue
             if not _shared_prefix_ok(norm_self, norm_other, threshold):
+                continue
+            if not _numbers_agree(entity.properties["name"], props.get("name") or ""):
                 continue
             out.append(
                 Candidate(

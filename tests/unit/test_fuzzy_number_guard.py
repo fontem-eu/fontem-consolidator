@@ -1,0 +1,79 @@
+"""Fuzzy-name guard: names that carry different numbers name different bodies.
+
+Jaro-Winkler scores "SECTORUL 2 AL MUNICIPIULUI BUCURESTI" against
+"SECTORUL 6 ..." at 0.978: one character apart. The Recovery Fund load of
+2026-11-22 asserted 10 such pairs among the 73 it produced, and on the
+shared graph 312 fuzzy edges failed this guard, 39 of a sample of 40 being
+different bodies (housing communities at different house numbers, Prague
+districts, Bucharest sectors, numbered special-purpose companies).
+"""
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from src.consolidator.rules.base import Entity
+from src.consolidator.rules.company.fuzzy import (
+    FuzzyNameSameCountry,
+    _numbers,
+    _numbers_agree,
+)
+from tests.unit.test_fuzzy_name import _fake_driver
+
+
+@pytest.mark.parametrize("a,b", [
+    ("SECTORUL 2 AL MUNICIPIULUI BUCURESTI", "SECTORUL 6 AL MUNICIPIULUI BUCUREŞTI"),
+    ('UAB "GG LTU S2"', 'UAB "GG LTU S22"'),
+    ('UAB "GG LTU S1"', 'UAB "GG LTU S10"'),
+    ("Tapa vald Tapa linn Lembitu pst 15 korteriühistu",
+     "Tapa vald Tapa linn Lembitu pst 16 korteriühistu"),
+    ("Městská část Praha 10", "Městská část Praha 1"),
+    ("AGRUPAMENTO DE ESCOLAS N 2 DE BEJA", "AGRUPAMENTO DE ESCOLAS N 1 DE BEJA"),
+    ("1 Wojskowy Szpital Kliniczny z Polikliniką SP ZOZ",
+     "10 WOJSKOWY SZPITAL KLINICZNY Z POLIKLINIKĄ SP ZOZ"),
+    ("ORG-0046", "ORG-0064"),
+])
+def test_different_numbers_are_different_bodies(a, b):
+    assert not _numbers_agree(a, b)
+
+
+@pytest.mark.parametrize("a,b", [
+    # A lot or part the firm won, glued to its name by the notice: same firm.
+    ("TEKNOSERVICE, S.L. Lote 16", "TEKNOSERVICE, S.L. Lote 1"),
+    ("Neuca S.A.-cz.1", "NEUCA cz.12"),
+    ("Część 2 - ELPIS TRADE SP. Z O.O.", "Część 5 - ELPIS TRADE SP. Z O.O."),
+    ("Czesć 2 - ARCHIPLACE SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ",
+     "Czesć 3 - ARCHIPLACE SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ"),
+    ("Wykonawca nr 2: JM Data Sp. z o.o. Sp.k.", "Wykonawca nr 1: JM Data Sp. z o.o. Sp.k."),
+    ("fournisseur 1 : theodore maison de peinture", "fournisseur 2 : theodore maison de peinture"),
+    ("LOTE 1 - PACSA SERVICIOS URBANOS, S.L.", "LOTE 3 - PACSA SERVICIOS URBANOS, S.L."),
+    # One side only adds an address: left to the score.
+    ("Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17, 00-203",
+     "Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17,"),
+    # No number on one side, or none at all.
+    ("Österreichische Post AG", "Österreichische Post Aktiengesellschaft"),
+    ("ADIF 2", "ADMINISTRADOR DE INFRAESTRUCTURAS FERROVIARIAS"),
+])
+def test_lots_addresses_and_absent_numbers_pass(a, b):
+    assert _numbers_agree(a, b)
+
+
+def test_leading_zeros_are_kept():
+    assert _numbers("ORG-0046") == {"0046"}
+    assert _numbers("Lote 16 - Acme 3") == {"3"}
+
+
+@pytest.mark.asyncio
+async def test_find_candidates_drops_a_pair_with_different_numbers():
+    rule = FuzzyNameSameCountry()
+    entity = Entity("Company", "gmr-A",
+                    {"name": "SECTORUL 2 AL MUNICIPIULUI BUCURESTI", "country": "ROU"})
+    recs = [
+        {"node": {"gmr_id": "gmr-B", "name": "SECTORUL 6 AL MUNICIPIULUI BUCUREŞTI",
+                  "country": "ROU"}, "score": 9.0},
+        {"node": {"gmr_id": "gmr-C", "name": "Sectorul 2 al Municipiului Bucuresti",
+                  "country": "ROU"}, "score": 9.0},
+    ]
+    with patch("src.consolidator.neo4j.client.get_driver",
+               AsyncMock(return_value=_fake_driver(recs))):
+        out = await rule.find_candidates(entity)
+    assert [c.entity.id for c in out] == ["gmr-C"]
