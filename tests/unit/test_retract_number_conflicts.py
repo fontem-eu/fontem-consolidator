@@ -85,6 +85,9 @@ class _Result:
         except StopIteration as exc:
             raise StopAsyncIteration from exc
 
+    async def single(self):
+        return self._rows[0] if self._rows else None
+
 
 class _Graph:
     """Rows the scan returns; every write statement is recorded."""
@@ -94,12 +97,19 @@ class _Graph:
         self.corrected: set[frozenset] = set()
         self.writes: list[tuple[str, dict]] = []
         self.reviews = AsyncMock()
+        self.pages = 0
 
     def run(self, query, **params):
+        if "SKIP $skip" in query:
+            self.pages += 1
+            ids = sorted({r["a_id"] for r in self.rows if r["a_id"] > params["after"]})
+            skip = params["skip"]
+            return _Result([{"id": ids[skip]}] if len(ids) > skip else [])
         if "SAME_AS|SAME_AS_CANDIDATE" in query:
             assert params["methods"]
             return _Result([r for r in self.rows
-                            if frozenset((r["a_id"], r["b_id"])) not in self.corrected])
+                            if params["after"] < r["a_id"] <= params["upto"]
+                            and frozenset((r["a_id"], r["b_id"])) not in self.corrected])
         self.writes.append((query, params))
         if "NOT_SAME_AS" in query:
             self.corrected.add(frozenset((params["from"], params["to"])))
@@ -130,8 +140,8 @@ def _praha(i):
                 a_id=f"p{i}", b_id=f"q{i}")
 
 
-def _scan(graph):
-    return asyncio.run(rn.scan(_Driver(graph), "neo4j", list(rn.DEFAULT_METHODS)))
+def _scan(graph, page=10_000):
+    return asyncio.run(rn.scan(_Driver(graph), "neo4j", list(rn.DEFAULT_METHODS), page))
 
 
 # ── scan ──────────────────────────────────────────────────────────────
@@ -154,6 +164,14 @@ def test_an_edge_and_its_approved_candidate_are_one_pair():
     graph = _Graph([_praha(1), {**_praha(1), "a_id": "q1", "b_id": "p1"}])
     conflicts, _, scanned = _scan(graph)
     assert scanned == 1 and len(conflicts) == 1
+
+
+def test_the_scan_pages_by_start_node_and_reads_every_edge_once():
+    graph = _Graph([_praha(i) for i in range(1, 6)])
+    conflicts, _, scanned = _scan(graph, page=2)
+    assert scanned == 5 and len(conflicts) == 5
+    # p1..p5 in pages of two: boundaries after p2 and p4, then the tail.
+    assert graph.pages == 3
 
 
 # ── the run ───────────────────────────────────────────────────────────
@@ -231,6 +249,29 @@ def test_run_retracts_and_reports():
     assert rep["counts"]["retracted"] == 1 and rep["complete"] is True
 
 
+def test_only_matching_retracts_the_family_and_holds_the_rest():
+    graph = _Graph([
+        _row("Gara aggiudicata come da determina n. 12", "Gara aggiudicata come da determina n. 9",
+             a_id="g1", b_id="g2"),
+        _praha(1),
+    ])
+    out = io.StringIO()
+    with patch.object(rn, "get_driver", AsyncMock(return_value=_Driver(graph))), \
+         patch.object(rn, "close_driver", AsyncMock()), \
+         patch.object(rn.eventlog, "emit_retract_same_as_many", AsyncMock(side_effect=len)), \
+         patch("src.consolidator.actions.audit.record_review", graph.reviews):
+        assert asyncio.run(rn.run(rn.Options(only_matching="(?i)^gara aggiudicata"), out))
+    rep = json.loads(out.getvalue())
+    assert rep["counts"]["retracted"] == 1 and rep["counts"]["held"] == 1
+    assert [p["a_id"] for p in rep["held"]] == ["p1"]
+    assert graph.corrected == {frozenset(("g1", "g2"))}
+
+
+def test_without_a_pattern_nothing_is_held():
+    assert rn.split_held([{"a_name": "x", "b_name": "y"}], None) == (
+        [{"a_name": "x", "b_name": "y"}], [])
+
+
 # ── CLI ───────────────────────────────────────────────────────────────
 
 
@@ -239,7 +280,7 @@ def test_cli_defaults_and_report_file(tmp_path):
     with patch.object(rn, "run", AsyncMock(return_value=True)) as run:
         rn.main(["--dry-run", "--report", str(report)])
     opts = run.await_args.args[0]
-    assert opts.dry_run is True and opts.batch == 100
+    assert opts.dry_run is True and opts.batch == 100 and opts.page == 10_000
     assert opts.methods == rn.DEFAULT_METHODS and opts.reviewer == rn.DEFAULT_REVIEWER
 
 

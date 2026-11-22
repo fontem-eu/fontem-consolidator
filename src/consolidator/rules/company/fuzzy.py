@@ -194,7 +194,7 @@ def _shared_prefix_ok(a: str, b: str, threshold: float) -> bool:
 #: removed before numbers are compared.
 _LOT_MARKER = re.compile(
     r"(?i)\b(?:lot(?:e|to|s)?|los|cz(?:ęść|eść|esc|esć)?|część|czesc|part(?:ie)?|"
-    r"wykonawca\s+nr|fournisseur|titulaire|zadanie|pakiet|contract|bieter|"
+    r"wykonawca\s+nr|fournisseur|titulaire|zadanie|pakiet|contract|bieter|perceel|"
     r"classement\s+offre)\b\.?\s*(?:(?:n[º°o]|nr)\.?\s*)?[:#\-–]?\s*\d+",
     re.UNICODE,
 )
@@ -215,6 +215,18 @@ _NOISE = re.compile(
     r"(?i)^\s*\d+\s*(?:\)|-(?=\s*\D)|\.(?=[^\s\d]))"
     r"|\blt\s?\d+\b"
     r"|\b\d+\s*(?:ère|ere|er|re|ème|eme|e|nd|rd|th)?\s*(?:position|rang)\b"
+    r"|\b(?:rang|rank)\s*n?[°º]?\s*\d+"
+    # An award ordinal: "France Telecom (3ème attributaire)", "Provence
+    # TPMR 2ème Titulaire", "Generazioni … (2° in graduatoria)".
+    r"|\b\d+\s*(?:ère|ere|er|re|ème|eme|e|°|º)?\s*"
+    r"(?:attributaire|titulaire|in\s+graduatoria|classée?)\b"
+    # A registration number the notice wrote into the name, typos and all:
+    # "„Аквахим” АД, ЕИК200984964" / "ЕИК: 200984064", "NIP 527-…".
+    r"|(?:\b|(?<=\W))(?:еик|eik|булстат|nip|regon|krs|ičo|ico|dič|dic|cif|nif|"
+    r"p\.?\s?iva|vat|btw|kvk|cvr|hrb|hra|oib|uid)\b\.?\s*(?:no\.?|nr\.?|№)?\s*[:#-]?\s*"
+    r"[a-z]{0,2}\d[\d\s./-]*\d"
+    # "DB Fahrwegdienste GmbH zuzüglich 42 weiterer Auftragnehmer".
+    r"|\b\d+\s+(?:weitere[rn]?|other|autres?)\b"
     r"|\([^()]*\d[^()]*(?:%|€|\beur\b|\bhuf\b|\bpln\b|\bczk\b|\bron\b|\bbgn\b|zł)[^()]*\)"
     r"|\b\d{1,2}\s?-\s?\d{3}\b",
     re.UNICODE,
@@ -222,14 +234,46 @@ _NOISE = re.compile(
 #: A thousands separator inside a number: "EL PASO 2.000" is "EL PASO 2000".
 _THOUSANDS = re.compile(r"(?<=\d)[.\u00a0 ](?=\d{3}(?!\d))")
 _DIGITS = re.compile(r"\d+")
+#: A legal form. Whatever a notice writes after it -- a street address, a
+#: registration number, "zuzüglich 42 weiterer Auftragnehmer" -- is not the
+#: firm's name: "Aesculap Chifa Sp. z o.o. ul. Tysiąclecia 14" and "… 64"
+#: are one firm (prod, 2026-11-22). Token-bounded, dots optional.
+_LEGAL_FORM = re.compile(
+    r"(?i)(?<![\w.])(?:"
+    r"sp\.?\s?z\s?o\.?\s?o\.?|spółka\s+akcyjna|spółka\s+z\s+ograniczoną\s+odpowiedzialnością|"
+    r"spółka\s+(?:jawna|komandytowa|cywilna|partnerska)|"
+    r"sp\.?\s?[kj]\.|s\.?a\.?u?|s\.?l\.?u?|s\.?r\.?l\.?|s\.?p\.?a\.?|s\.?a\.?s\.?u?|"
+    r"sarl|eurl|gmbh|mbh|ag|kgaa|kg|e\.v\.|b\.v\.|n\.v\.|ltd\.?|limited|plc|"
+    r"s\.?r\.?o\.?|a\.s\.|kft\.?|zrt\.?|nyrt\.?|d\.?o\.?o\.?|d\.d\.|lda\.?|"
+    r"oyj?|a/s|aps|asa|ab|ehf|u\.?t\.?e\.?|"
+    r"еоод|оод|еад|ад|α\.?ε\.?|ε\.?π\.?ε\.?|ι\.?κ\.?ε\.?"
+    r")(?![\w])",
+    re.UNICODE,
+)
+#: A legal form this close to the start is a prefix ("UAB GG LTU S2",
+#: "SIA Rīgas 1. slimnīca"), and what follows it IS the name.
+_PREFIX_CHARS = 4
+
+
+def _name_part(name: str) -> str:
+    """The name up to and including its first legal form that is not a
+    prefix; the whole name when it has none. A number opening the name
+    stays: "3. SWIETELSKY Magyarország Kft." / "2. …" are one firm, but
+    "2. ScioŠkola Praha s.r.o." / "5. …" are two schools."""
+    for match in _LEGAL_FORM.finditer(name):
+        if match.start() >= _PREFIX_CHARS:
+            return name[:match.end()]
+    return name
 
 
 def _numbers(name: str) -> set[str]:
-    """The numbers in a name, leading zeros kept, with what a notice glues
-    to it (lot markers, enumerators, ranks, amounts, postcodes) left out."""
-    text = _THOUSANDS.sub("", name or "")
+    """The numbers in a name, leading zeros dropped ("7/03/2012" is
+    "7/3/2012"), with what a notice glues to it (lot markers, enumerators,
+    ranks, amounts, postcodes, registration numbers, anything after the
+    legal form) left out."""
+    text = _THOUSANDS.sub("", _name_part(name or ""))
     text = _NOISE.sub(" ", _LOT_MARKER.sub(" ", text))
-    return set(_DIGITS.findall(text))
+    return {d.lstrip("0") or "0" for d in _DIGITS.findall(text)}
 
 
 def _numbers_agree(name_a: str, name_b: str) -> bool:

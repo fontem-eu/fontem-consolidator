@@ -38,6 +38,13 @@ from tests.unit.test_fuzzy_name import _fake_driver
     ("10 WOJSKOWY SZPITAL KLINICZNY Z POLIKLINIKĄ SP ZOZ",
      "4. Wojskowy Szpital Kliniczny z Polikliniką Sp. ZOZ"),
     ("BIEGE ABS 38 PFA 3.6 c/o SSF Ingenieure AG", "BIEGE ABS 38 PFA 3.4 c/o SSF Ingenieure AG"),
+    # A number before the legal form is the name's; a prefix form is not a cut.
+    ("Ann-Pol Inwestycje 8 Sp. z o.o.", "ANN-POL INWESTYCJE 18 Sp. z o.o."),
+    ("Комфорт-828 ЕООД", "КОМФОРТ - 88 ЕООД"),
+    ("ENERSUB 2 U.T.E. (ELECTREN, S.A. Y SYNEOX RAIL, S.L.)",
+     "ENERSUB 1 U.T.E. (ELECTREN, S.A. Y SYNEOX RAIL, S.L.)"),
+    ("Wspólnota Mieszkaniowa przy ul. Częstochowskiej nr 8 w Głuszycy",
+     "Wspólnota Mieszkaniowa przy ul. Częstochowskiej nr 4 w Głuszycy"),
 ])
 def test_different_numbers_are_different_bodies(a, b):
     assert not _numbers_agree(a, b)
@@ -72,6 +79,27 @@ def test_different_numbers_are_different_bodies(a, b):
     ("Fresenius Medical Care Polska S.A., ul. Krzywa 13, 60-118 Poznań",
      "FRESENIUS MEDICAL CARE POLSKA SA, ul. KRZYWA 13, 0-118 POZNAŃ"),
     ("EL PASO 2000 TECHNOLOGY. S.L.", "EL PASO 2.000 TECHNOLOGY, S.L.U."),
+    # Found on prod (2026-11-22): what follows the legal form, registration
+    # numbers written into the name, ranks after the word.
+    ("Aesculap Chifa  Sp. z o.o. ul. Tysiąclecia 14,64-300 Nowy Tomyśl",
+     "Aesculap Chifa Sp. z o.o. ul. Tysiąclecia 64 64-300 Nowy Tomyśl"),
+    ("Bialmed Sp. z o.o. ul. M. Konopnickiej 12a 12-2320 Biała Piska",
+     "Bialmed sp. z o.o, ul. M. Konopnickiej 11a, 12-230 Biała Piska"),
+    ("„Аквахим” АД, ЕИК200984964", "„Аквахим“ АД ЕИК: 200984064"),
+    ("Мениджмънт Бизнес Машин ООД, ЕИК 00070892", "„Мениджмънт Бизнес Машин“ ООД, ЕИК 000708921"),
+    ("DB Fahrwegdienste GmbH zuzüglich 42 weiterer Auftragnehmer",
+     "DB Fahrwegdienste GmbH zuzüglich 41 weiterer Auftragnehmer"),
+    ("id formation, titulaire de rang 5, candidat individuel",
+     "id Formation, titulaire de rang 1, candidat individuel"),
+    ("Bieter 01", "Bieter 1"),
+    ("France Telecom (3ème attributaire) Agence Entreprise Nord",
+     "France Telecom (2ème attributaire) Agence Entreprise Nord"),
+    ("Provence TPMR 2ème Titulaire", "Provence TPMR 3ème titulaire"),
+    ("Generazioni Società Cooperativa Sociale ONLUS (2° in graduatoria)",
+     "Generazioni Società Cooperativa Sociale ONLUS (3° in graduatoria)"),
+    ("Perceel 1 — Truckland Noord-Holland BV", "Perceel 3 — Truckland Noord-Holland BV"),
+    ("Sonda W. Makowski i Wspólnicy Spółka Jawna, ul. Poznańska 82B, 62-080",
+     "SONDA W.Makowski i Wspólnicy Spółka Jawna ul. Poznańska 62B, 62-080"),
     # One side only adds an address: left to the score.
     ("Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17, 00-203",
      "Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17,"),
@@ -83,9 +111,10 @@ def test_lots_addresses_and_absent_numbers_pass(a, b):
     assert _numbers_agree(a, b)
 
 
-def test_leading_zeros_are_kept():
-    assert _numbers("ORG-0046") == {"0046"}
+def test_leading_zeros_are_dropped_but_the_number_kept():
+    assert _numbers("ORG-0046") == {"46"}
     assert _numbers("Lote 16 - Acme 3") == {"3"}
+    assert _numbers("notifié le 7/03/2012 à TPPL") == _numbers("notifié le 7/3/2012 à TPPL")
 
 
 @pytest.mark.asyncio
