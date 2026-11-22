@@ -54,6 +54,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -80,11 +81,24 @@ DEFAULT_REVIEWER = "retract_number_conflicts"
 #: candidate (an emitted AssertSameAs the sink may not have projected
 #: yet). The digit filter is only the pre-filter; _numbers_agree decides.
 #: The :SAME_AS edge is only ever written by the sink; this reads it.
+#:
+#: Paged by the start node's gmr_id, one index range per page: prod holds
+#: 1.07M fuzzy :SAME_AS (shared 118k), and one pass over all of them died
+#: on prod's 90 s transaction limit (2026-11-22; counting them alone took
+#: 28 s). Each edge is read once, from its start node.
+_BOUNDARY = """
+MATCH (a:Company) WHERE a.gmr_id > $after
+RETURN a.gmr_id AS id ORDER BY a.gmr_id SKIP $skip LIMIT 1
+"""
+#: Past every gmr_id: the upper bound of the last page.
+_END = "\U0010ffff"
 _SCAN = """
-MATCH (a:Company)-[e:SAME_AS|SAME_AS_CANDIDATE]->(b:Company)
+MATCH (a:Company)
+WHERE a.gmr_id > $after AND a.gmr_id <= $upto AND a.name =~ '.*[0-9].*'
+MATCH (a)-[e:SAME_AS|SAME_AS_CANDIDATE]->(b:Company)
 WHERE (type(e) = 'SAME_AS' OR e.status = 'approved')
   AND coalesce(e.method, e.rule) IN $methods
-  AND a.name =~ '.*[0-9].*' AND b.name =~ '.*[0-9].*'
+  AND b.name =~ '.*[0-9].*'
   AND a.gmr_id <> b.gmr_id
   AND NOT EXISTS { (a)-[:NOT_SAME_AS]-(b) }
 OPTIONAL MATCH (a)-[k:SAME_AS_CANDIDATE]-(b)
@@ -106,6 +120,10 @@ class Options:
     batch: int = 100
     reviewer: str = DEFAULT_REVIEWER
     methods: tuple[str, ...] = DEFAULT_METHODS
+    page: int = 10_000
+    #: Retract only pairs where either name matches (a reviewed family);
+    #: the rest are still reported, as `held`.
+    only_matching: str | None = None
 
 
 def _now() -> str:
@@ -155,28 +173,49 @@ def _pair(row: dict) -> dict:
     }
 
 
-async def scan(driver, database: str, methods: list[str]) -> tuple[list[dict], list[dict], int]:
+async def _pages(session, page: int):
+    """(after, upto] gmr_id ranges of `page` companies each, in order."""
+    after = ""
+    while True:
+        result = await session.run(_BOUNDARY, after=after, skip=page - 1)
+        rec = await result.single()
+        upto = rec["id"] if rec else _END
+        yield after, upto
+        if rec is None:
+            return
+        after = upto
+
+
+async def scan(
+    driver, database: str, methods: list[str], page: int = 10_000,
+) -> tuple[list[dict], list[dict], int]:
     """(pairs to retract, pairs spared, pairs scanned). Each pair once:
     an asserted edge and its approved candidate are the same pair."""
     conflicts: list[dict] = []
     spared: list[dict] = []
     seen: set[frozenset[str]] = set()
     async with driver.session(database=database) as session:
-        result = await session.run(_SCAN, methods=methods)
-        async for rec in result:
-            row = dict(rec)
-            key = frozenset((row["a_id"], row["b_id"]))
-            if key in seen:
-                continue
-            seen.add(key)
-            conflict, why = classify(row)
-            if not conflict:
-                continue
-            if why:
-                spared.append({**_pair(row), "spared": why})
-            else:
-                conflicts.append(_pair(row))
+        async for after, upto in _pages(session, page):
+            result = await session.run(_SCAN, methods=methods, after=after, upto=upto)
+            async for rec in result:
+                _sort(dict(rec), seen, conflicts, spared)
     return conflicts, spared, len(seen)
+
+
+def _sort(row: dict, seen: set, conflicts: list[dict], spared: list[dict]) -> None:
+    """File one scanned row: skipped if its pair was seen, else a conflict,
+    a spared conflict, or nothing (the guard passes it)."""
+    key = frozenset((row["a_id"], row["b_id"]))
+    if key in seen:
+        return
+    seen.add(key)
+    conflict, why = classify(row)
+    if not conflict:
+        return
+    if why:
+        spared.append({**_pair(row), "spared": why})
+    else:
+        conflicts.append(_pair(row))
 
 
 def retract_rows(pairs: list[dict], reviewer: str) -> list[dict]:
@@ -255,12 +294,26 @@ def report(
     }
 
 
+def split_held(conflicts: list[dict], pattern: str | None) -> tuple[list[dict], list[dict]]:
+    """(pairs to retract, pairs held back): with a pattern, only pairs
+    where either name matches it are retracted. On prod (2026-11-22) the
+    junk-named family ("Gara aggiudicata come da determina n. …") was
+    7,386 of 8,548 conflicts and all of them right to retract, while the
+    real names still held one firm in four (enumerators, addresses)."""
+    if not pattern:
+        return conflicts, []
+    rx = re.compile(pattern)
+    take = [p for p in conflicts if rx.search(p["a_name"] or "") or rx.search(p["b_name"] or "")]
+    keep = [p for p in conflicts if p not in take]
+    return take, keep
+
+
 async def run(opts: Options, out: TextIO) -> bool:
     """Scan, optionally retract, write the report. True when complete."""
     driver = await get_driver()
     methods = list(opts.methods)
     try:
-        scanned_out = await scan(driver, settings.neo4j_database, methods)
+        scanned_out = await scan(driver, settings.neo4j_database, methods, opts.page)
         conflicts, spared, scanned = scanned_out
         logger.info(
             "{mode}: {scanned} fuzzy pairs with digits on both sides, {n} number "
@@ -268,16 +321,20 @@ async def run(opts: Options, out: TextIO) -> bool:
             mode="DRY RUN" if opts.dry_run else "scan", scanned=scanned,
             n=len(conflicts), s=len(spared),
         )
+        conflicts, held = split_held(conflicts, opts.only_matching)
         outcome = (0, True)
         if not opts.dry_run:
             outcome = await retract(
                 driver, settings.neo4j_database, conflicts,
                 batch=opts.batch, reviewer=opts.reviewer,
             )
-        json.dump(
-            report(scanned_out, methods, dry_run=opts.dry_run, outcome=outcome),
-            out, indent=2, ensure_ascii=False,
-        )
+        rep = report((conflicts, spared, scanned), methods,
+                     dry_run=opts.dry_run, outcome=outcome)
+        if opts.only_matching:
+            rep["only_matching"] = opts.only_matching
+            rep["counts"]["held"] = len(held)
+            rep["held"] = held
+        json.dump(rep, out, indent=2, ensure_ascii=False)
         out.write("\n")
         return outcome[1]
     finally:
@@ -295,10 +352,16 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--method", action="append", dest="methods",
                         help="equivalence method to check (repeatable); "
                              "default fuzzy_name_same_country")
+    parser.add_argument("--only-matching",
+                        help="retract only pairs where either name matches this "
+                             "regex; report the rest as held")
+    parser.add_argument("--page", type=int, default=10_000,
+                        help="companies per scan transaction (prod limits one to 90 s)")
     args = parser.parse_args(argv)
     opts = Options(
         dry_run=args.dry_run, batch=args.batch, reviewer=args.reviewer,
-        methods=tuple(args.methods or DEFAULT_METHODS),
+        methods=tuple(args.methods or DEFAULT_METHODS), page=args.page,
+        only_matching=args.only_matching,
     )
     if args.report:
         with open(args.report, "w", encoding="utf-8") as out:
