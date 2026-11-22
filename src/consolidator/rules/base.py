@@ -19,7 +19,7 @@ class Candidate:
 
 
 @dataclass
-class Decision:
+class Decision:  # pylint: disable=too-many-instance-attributes
     rule_name: str
     action: Action
     source_id: str
@@ -27,6 +27,15 @@ class Decision:
     confidence: float
     entity_type: str
     details: dict
+    # The target's label when it differs from the source's. None = same
+    # label, which is every rule but the Company <-> Authority one: a
+    # public body the Recovery Fund lists as a recipient is a :Company
+    # there and an :Authority in TED, and the pair is one body.
+    target_type: str | None = None
+
+    @property
+    def target_label(self) -> str:
+        return self.target_type or self.entity_type
 
 
 class Rule(ABC):

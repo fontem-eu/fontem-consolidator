@@ -10,6 +10,7 @@ from src.consolidator.rules.authority.embedding_similarity import (
     EmbeddingCosineSameAuthority,
 )
 from src.consolidator.rules.authority.name_embedding import AuthorityNameEmbedding
+from src.consolidator.rules.company.authority_twin import CompanyAuthorityTwin
 from src.consolidator.rules.company.exact_identifiers import (
     ExactCikMatch,
     ExactLeiMatch,
@@ -47,6 +48,10 @@ def load_all() -> None:
     register(ExactNameCountryMatch())
     register(FuzzyNameSameCountry())
     register(GdsNodeSimilarityCompany())
+    # Company <-> Authority: one public body under two labels (the Recovery
+    # Fund's recipients, TED's municipalities winning contracts). Asserts
+    # :SAME_AS across the labels; see rules/company/authority_twin.py.
+    register(CompanyAuthorityTwin())
     # Authority
     # The name vector first (confidence 1.0, tie-broken by insertion order):
     # the cosine rule below compares it. Translating names is not this

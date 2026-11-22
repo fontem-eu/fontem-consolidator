@@ -115,6 +115,7 @@ async def list_candidates(
                 "from_id": source_id,
                 "to_id": target_id,
                 "entity_type": a_type,
+                "target_type": "Company" if "Company" in rec["b_labels"] else "Authority",
                 # Legacy summary fields — still populated, kept for
                 # backward compat. UI can prefer `detections` when
                 # rendering multi-rule evidence.
@@ -182,7 +183,7 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
             MATCH (a)-[r:SAME_AS_CANDIDATE]-(b)
             WHERE (a.gmr_id = $from OR a.authority_id = $from)
               AND (b.gmr_id = $to OR b.authority_id = $to)
-            RETURN a, b, r, labels(a)[0] AS label
+            RETURN a, b, r, labels(a)[0] AS label, labels(b)[0] AS b_label
             LIMIT 1
             """,
             **{"from": from_id, "to": to_id},
@@ -200,7 +201,9 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
                        "endpoint if an assertion needs undoing",
             )
         label = rec["label"]
-        id_key = "gmr_id" if label == "Company" else "authority_id"
+        # The two ends share a label except for the Company <-> Authority
+        # rule, whose pairs are one public body under two labels.
+        pair = actions.match_pair(label, rec.get("b_label") or label, "$from", "$to")
         rule_name = rec["r"].get("method", "unknown")
         confidence = rec["r"].get("confidence", 0.0)
 
@@ -221,7 +224,8 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
             # so there is nothing to retract, and no event is emitted.
             await session.run(
                 f"""
-                MATCH (a:{label} {{{id_key}: $from}})-[r:SAME_AS_CANDIDATE]-(b:{label} {{{id_key}: $to}})
+                {pair}
+                MATCH (a)-[r:SAME_AS_CANDIDATE]-(b)
                 SET r.status = 'declined', r.decided_at = $now,
                     r.reviewer = $reviewer, r.note = $note
                 """,
@@ -234,7 +238,8 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
             # the equivalence. Both, together.
             await session.run(
                 f"""
-                MATCH (a:{label} {{{id_key}: $from}})-[r:SAME_AS_CANDIDATE]-(b:{label} {{{id_key}: $to}})
+                {pair}
+                MATCH (a)-[r:SAME_AS_CANDIDATE]-(b)
                 SET r.status = 'declined', r.decided_at = $now,
                     r.reviewer = $reviewer, r.note = $note
                 MERGE (a)-[rel:RELATED_TO]->(b)
@@ -256,8 +261,7 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
             # the rules re-proposing it without a cross-store lookup.
             blocked = await session.run(
                 f"""
-                MATCH (a:{label} {{{id_key}: $from}})
-                MATCH (b:{label} {{{id_key}: $to}})
+                {pair}
                 RETURN EXISTS {{ (a)-[:NOT_SAME_AS]-(b) }} AS blocked
                 """,
                 **{"from": from_id, "to": to_id},
@@ -270,7 +274,8 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
                 )
             await session.run(
                 f"""
-                MATCH (a:{label} {{{id_key}: $from}})-[r:SAME_AS_CANDIDATE]-(b:{label} {{{id_key}: $to}})
+                {pair}
+                MATCH (a)-[r:SAME_AS_CANDIDATE]-(b)
                 SET r.status = 'approved', r.decided_at = $now,
                     r.reviewer = $reviewer, r.note = $note
                 """,
@@ -284,7 +289,7 @@ async def decide(from_id: str, to_id: str, body: DecideBody):
             # an approval that never reached Virtuoso is invisible.
             event_seq = await eventlog.emit_assert_same_as(
                 a_iri=actions.entity_iri(label, from_id),
-                b_iri=actions.entity_iri(label, to_id),
+                b_iri=actions.entity_iri(rec.get("b_label") or label, to_id),
                 confidence=float(confidence or 1.0),
                 method=rule_name,
                 rule=rule_name,
@@ -361,7 +366,7 @@ async def correct(from_id: str, to_id: str, body: CorrectBody):
             WHERE (a.gmr_id = $from OR a.authority_id = $from)
               AND (b.gmr_id = $to OR b.authority_id = $to)
               AND r.status = 'approved'
-            RETURN a, b, r, labels(a)[0] AS label
+            RETURN a, b, r, labels(a)[0] AS label, labels(b)[0] AS b_label
             LIMIT 1
             """,
             **{"from": from_id, "to": to_id},
@@ -383,6 +388,7 @@ async def correct(from_id: str, to_id: str, body: CorrectBody):
         # cleanup Job makes per pair (actions.record_correction).
         await actions.record_correction(session, actions.Correction(
             label=label, from_id=from_id, to_id=to_id,
+            to_label=rec.get("b_label") or label,
             reviewer=body.reviewer, reason=body.reason,
             retracted_method=retracted_method,
         ))
@@ -392,7 +398,7 @@ async def correct(from_id: str, to_id: str, body: CorrectBody):
     # so the caller is told rather than reassured.
     event_seq = await eventlog.emit_retract_same_as(
         a_iri=actions.entity_iri(label, from_id),
-        b_iri=actions.entity_iri(label, to_id),
+        b_iri=actions.entity_iri(rec.get("b_label") or label, to_id),
         reason=body.reason,
         reviewer=body.reviewer,
         retracted_method=retracted_method,

@@ -73,6 +73,23 @@ def _id_key(label: str) -> str:
     return _ID_KEY_BY_LABEL.get(label, "authority_id")
 
 
+def match_pair(
+    source_label: str, target_label: str,
+    source_param: str = "$source_id", target_param: str = "$target_id",
+) -> str:
+    """MATCH (a) and (b) by their labels' keys. The two labels differ
+    only for the Company <-> Authority rule; everything else pairs
+    nodes of one label."""
+    return (
+        f"MATCH (a:{source_label} {{{_id_key(source_label)}: {source_param}}})\n"
+        f"            MATCH (b:{target_label} {{{_id_key(target_label)}: {target_param}}})"
+    )
+
+
+def _match_pair(decision: Decision) -> str:
+    return match_pair(decision.entity_type, decision.target_label)
+
+
 def entity_iri(entity_type: str, entity_id: str) -> str:
     """Stable IRI for an entity, matching the sinks' minting scheme.
 
@@ -223,13 +240,10 @@ async def _is_settled(driver: AsyncDriver, database: str, *, decision: Decision)
     Virtuoso, and checking THAT on every rule evaluation would put a
     cross-store round-trip in the hot path of the sweep.
     """
-    label = decision.entity_type
-    id_key = _id_key(label)
     async with driver.session(database=database) as session:
         result = await session.run(
             f"""
-            MATCH (a:{label} {{{id_key}: $source_id}})
-            MATCH (b:{label} {{{id_key}: $target_id}})
+            {_match_pair(decision)}
             RETURN (
               EXISTS {{ (a)-[:NOT_SAME_AS]-(b) }} OR
               EXISTS {{
@@ -257,18 +271,17 @@ async def mark_asserted(driver: AsyncDriver, database: str, rows: list[dict]) ->
     origin='auto' to distinguish a rule that was trusted to assert on its
     own from a pair a human approved.
     """
-    by_label: dict[str, list[dict]] = {}
+    by_labels: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
-        by_label.setdefault(r["entity_type"], []).append(r)
+        key = (r["entity_type"], r.get("target_type") or r["entity_type"])
+        by_labels.setdefault(key, []).append(r)
     marked = 0
     async with driver.session(database=database) as session:
-        for label, group in by_label.items():
-            id_key = _id_key(label)
+        for (label, target_label), group in by_labels.items():
             result = await session.run(
                 f"""
                 UNWIND $pairs AS pair
-                MATCH (a:{label} {{{id_key}: pair.source_id}})
-                MATCH (b:{label} {{{id_key}: pair.target_id}})
+                {match_pair(label, target_label, "pair.source_id", "pair.target_id")}
                 WHERE NOT EXISTS {{ (a)-[:NOT_SAME_AS]-(b) }}
                 // Undirected, like every read of this edge: B's run must
                 // settle the pair A's run proposed, not add a second edge.
@@ -314,7 +327,7 @@ async def _emit_same_as_event(
     # settled; ordering the pair makes those two events the same event.
     a_iri, b_iri = sorted((
         entity_iri(decision.entity_type, decision.source_id),
-        entity_iri(decision.entity_type, decision.target_id),
+        entity_iri(decision.target_label, decision.target_id),
     ))
     if collect is not None:
         collect.append({
@@ -328,6 +341,7 @@ async def _emit_same_as_event(
             # settled AFTER the batch lands, so a lost emit is retried
             # rather than recorded as done — see mark_asserted.
             "entity_type": decision.entity_type,
+            "target_type": decision.target_label,
             "source_id": decision.source_id,
             "target_id": decision.target_id,
         })
@@ -349,13 +363,10 @@ async def _link(
     decision: Decision,
     rel_type: str,
 ) -> None:
-    label = decision.entity_type
-    id_key = _id_key(label)
     async with driver.session(database=database) as session:
         await session.run(
             f"""
-            MATCH (a:{label} {{{id_key}: $source_id}})
-            MATCH (b:{label} {{{id_key}: $target_id}})
+            {_match_pair(decision)}
             MERGE (a)-[r:`{rel_type}`]->(b)
             SET r.created_by_rule = $rule_name, r.confidence = $confidence, r.created_at = $created_at
             """,
@@ -413,14 +424,11 @@ async def _propose_candidate(
                                 every conflicted edge unexplained.
       r.conflict_left/right   : the two canonical values that disagreed
     """
-    label = decision.entity_type
-    id_key = _id_key(label)
     details = decision.details or {}
     async with driver.session(database=database) as session:
         result = await session.run(
             f"""
-            MATCH (a:{label} {{{id_key}: $source_id}})
-            MATCH (b:{label} {{{id_key}: $target_id}})
+            {_match_pair(decision)}
             // Two ways this pair is already settled and must not be
             // re-proposed, both matched in either direction because
             // neither relationship is directional in meaning.
@@ -569,6 +577,8 @@ class Correction:
     reviewer: str
     reason: str
     retracted_method: str | None = None
+    #: The `to` node's label when it differs (Company <-> Authority).
+    to_label: str | None = None
 
 
 async def record_correction(session, c: Correction) -> None:
@@ -583,11 +593,9 @@ async def record_correction(session, c: Correction) -> None:
     carrying the edge (retract_junk_names does, in its read query).
     The decision is logged in Postgres (audit.record_review), not the graph.
     """
-    id_key = _id_key(c.label)
     await session.run(
         f"""
-        MATCH (a:{c.label} {{{id_key}: $from}})
-        MATCH (b:{c.label} {{{id_key}: $to}})
+        {match_pair(c.label, c.to_label or c.label, "$from", "$to")}
         OPTIONAL MATCH (a)-[c:SAME_AS_CANDIDATE]-(b)
         DELETE c
         WITH a, b
