@@ -194,15 +194,42 @@ def _shared_prefix_ok(a: str, b: str, threshold: float) -> bool:
 #: removed before numbers are compared.
 _LOT_MARKER = re.compile(
     r"(?i)\b(?:lot(?:e|to|s)?|los|cz(?:ęść|eść|esc|esć)?|część|czesc|part(?:ie)?|"
-    r"wykonawca\s+nr|fournisseur)\b\.?\s*(?:n[º°o]\.?\s*)?[:#\-–]?\s*\d+",
+    r"wykonawca\s+nr|fournisseur|titulaire|zadanie|pakiet|contract|bieter|"
+    r"classement\s+offre)\b\.?\s*(?:(?:n[º°o]|nr)\.?\s*)?[:#\-–]?\s*\d+",
     re.UNICODE,
 )
+#: Other things a notice glues to a name that say nothing about which firm
+#: it is, all seen on fuzzy pairs of one firm (shared, 2026-11-22):
+#: - an enumerator opening the name: "2) TRANSPORTS EUROPEENS GRAND SUD",
+#:   "6) ORFIX", "1.PreZero Service", "2-s.a.s. Maison des Producteurs" --
+#:   not "N. " with a space: "5. mateřská škola" and "50. mateřská škola"
+#:   are two kindergartens;
+#: - a lot abbreviation: "LT03 SGS TECNOS SAU";
+#: - a rank or position in the award: "1re position: Sogea", "aTTRIBUTAIRE
+#:   du 2ème rang";
+#: - an amount or share in brackets: "Mercator Medical Kft. (szerződéses
+#:   érték: 621 000 000 HUF)", "MedTronic Italia SpA (70 % fornitura)";
+#: - a Polish postcode, typos included: "ul. Krzywa 13, 60-118 Poznań" /
+#:   "0-118 POZNAŃ", "05-410" / "04-410 Józefów".
+_NOISE = re.compile(
+    r"(?i)^\s*\d+\s*(?:\)|-(?=\s*\D)|\.(?=[^\s\d]))"
+    r"|\blt\s?\d+\b"
+    r"|\b\d+\s*(?:ère|ere|er|re|ème|eme|e|nd|rd|th)?\s*(?:position|rang)\b"
+    r"|\([^()]*\d[^()]*(?:%|€|\beur\b|\bhuf\b|\bpln\b|\bczk\b|\bron\b|\bbgn\b|zł)[^()]*\)"
+    r"|\b\d{1,2}\s?-\s?\d{3}\b",
+    re.UNICODE,
+)
+#: A thousands separator inside a number: "EL PASO 2.000" is "EL PASO 2000".
+_THOUSANDS = re.compile(r"(?<=\d)[.\u00a0 ](?=\d{3}(?!\d))")
 _DIGITS = re.compile(r"\d+")
 
 
 def _numbers(name: str) -> set[str]:
-    """The numbers in a name, lot markers left out, leading zeros kept."""
-    return set(_DIGITS.findall(_LOT_MARKER.sub(" ", name or "")))
+    """The numbers in a name, leading zeros kept, with what a notice glues
+    to it (lot markers, enumerators, ranks, amounts, postcodes) left out."""
+    text = _THOUSANDS.sub("", name or "")
+    text = _NOISE.sub(" ", _LOT_MARKER.sub(" ", text))
+    return set(_DIGITS.findall(text))
 
 
 def _numbers_agree(name_a: str, name_b: str) -> bool:

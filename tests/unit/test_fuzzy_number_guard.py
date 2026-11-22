@@ -31,6 +31,13 @@ from tests.unit.test_fuzzy_name import _fake_driver
     ("1 Wojskowy Szpital Kliniczny z Polikliniką SP ZOZ",
      "10 WOJSKOWY SZPITAL KLINICZNY Z POLIKLINIKĄ SP ZOZ"),
     ("ORG-0046", "ORG-0064"),
+    # An enumerator with a space after the dot is part of the name.
+    ("5. mateřská škola", "50. mateřská škola"),
+    ("2. ScioŠkola Praha - základní škola, s.r.o.", "5. ScioŠkola Praha - základní škola, s.r.o."),
+    ('SIA "Rīgas 1. slimnīca"', 'SIA "Rīgas 2. slimnīca"'),
+    ("10 WOJSKOWY SZPITAL KLINICZNY Z POLIKLINIKĄ SP ZOZ",
+     "4. Wojskowy Szpital Kliniczny z Polikliniką Sp. ZOZ"),
+    ("BIEGE ABS 38 PFA 3.6 c/o SSF Ingenieure AG", "BIEGE ABS 38 PFA 3.4 c/o SSF Ingenieure AG"),
 ])
 def test_different_numbers_are_different_bodies(a, b):
     assert not _numbers_agree(a, b)
@@ -46,6 +53,25 @@ def test_different_numbers_are_different_bodies(a, b):
     ("Wykonawca nr 2: JM Data Sp. z o.o. Sp.k.", "Wykonawca nr 1: JM Data Sp. z o.o. Sp.k."),
     ("fournisseur 1 : theodore maison de peinture", "fournisseur 2 : theodore maison de peinture"),
     ("LOTE 1 - PACSA SERVICIOS URBANOS, S.L.", "LOTE 3 - PACSA SERVICIOS URBANOS, S.L."),
+    # Found retracting on shared (2026-11-22): what else notices glue on.
+    ("titulaire 3 ARCHEODUNUM", "titulaire 2 ARCHEODUNUM"),
+    ("2) A.B.C TRANSPORT-TAXI BERNE", "1) A.B.C TRANSPORT-TAXI BERNE"),
+    ("3. ORFIX Zakład Usługowy Bartosz Orfin", "6) ORFIX Zakład Usługowy Bartosz Orfin"),
+    ("1.PreZero Service Wschód Sp. z o.o.", "2.PreZero Service Wschód Sp. z o.o."),
+    ("1-s.a.s. Maison des Producteurs", "2-s.a.s. Maison des Producteurs"),
+    ("LT03 SGS TECNOS SAU", "LT02 SGS TECNOS SAU"),
+    ("Classement offre : 10 - MILD BATIMENT", "Classement offre : 4 - MILD BATIMENT"),
+    ("1re position: Sogea Nord Hydraulique", "3e position: Sogea Nord Hydraulique"),
+    ("vadex - aTTRIBUTAIRE du 2ème rang", "vadex - aTTRIBUTAIRE du 3ème rang"),
+    ("Lot D+ Contract 3: Midland Warmer Homes CLG", "Lot D Contract 11: Midland Warmer Homes CLG"),
+    ("IMMITIS Sp. z o.o. (Zadanie nr 2)", "IMMITIS Sp. z o.o. (Zadanie nr 25)"),
+    ("FARMACOL-LOGISTYKA Sp. z o.o.-zadanie 20", "FARMACOL-LOGISTYKA Sp. z o.o.- zadanie 2"),
+    ("Mercator Medical Kft. (szerződéses érték: 621 000 000 HUF)",
+     "Mercator Medical Kft. (szerződéses érték: 264 000 000 HUF)"),
+    ("MedTronic Italia SpA (70 % fornitura)", "MedTronic Italia SpA (30 % fornitura)"),
+    ("Fresenius Medical Care Polska S.A., ul. Krzywa 13, 60-118 Poznań",
+     "FRESENIUS MEDICAL CARE POLSKA SA, ul. KRZYWA 13, 0-118 POZNAŃ"),
+    ("EL PASO 2000 TECHNOLOGY. S.L.", "EL PASO 2.000 TECHNOLOGY, S.L.U."),
     # One side only adds an address: left to the score.
     ("Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17, 00-203",
      "Sanofi-Aventis Sp. z o.o., ul. Bonifraterska 17,"),
