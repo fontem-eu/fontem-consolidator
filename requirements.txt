@@ -1,4 +1,4 @@
-fastapi==0.162.0
+fastapi==0.162.1
 # Explicit starlette pin overrides fastapi's transitive `>=0.46.0`, which
 # would otherwise allow releases with known CVEs. 0.52.1 sat here long
 # after six HIGH advisories were fixed in later releases; 1.6.0 is what
