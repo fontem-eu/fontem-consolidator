@@ -1,0 +1,49 @@
+# One-off Job: python -m src.consolidator.retract_number_conflicts
+# (fontem/gitops#765). Runs with the consolidator's own secrets, in its own
+# pod rather than exec'd into the API or sweeper.
+#
+#   sed -e 's/__NS__/fontem-shared/' -e 's/__VERSION__/v<sha>/' \
+#       -e 's/__ARGS__/"--dry-run"/' scripts/jobs/retract-number-conflicts.yaml \
+#     | kubectl apply -f -
+#
+# __ARGS__ is a comma-separated list of quoted arguments, e.g. "--dry-run" or
+# "--batch","50". The JSON report goes to stdout: read it with kubectl logs
+# before the Job is collected (ttl 7 days). On fontem-prod also add the prod
+# nodeSelector/toleration, as prod/fontem-consolidator.yaml does.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: retract-number-conflicts-
+  namespace: __NS__
+  labels:
+    app: retract-number-conflicts
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels:
+        app: retract-number-conflicts
+      annotations:
+        linkerd.io/inject: disabled
+    spec:
+      restartPolicy: Never
+      imagePullSecrets:
+        - name: regcred
+      containers:
+        - name: retract
+          image: contribute.void42.internal/fontem/fontem-consolidator:__VERSION__
+          command: ["/venv/bin/python", "-m", "src.consolidator.retract_number_conflicts"]
+          args: [__ARGS__]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          env:
+            - name: CONSOLIDATOR_NEO4J_URI
+              valueFrom: {secretKeyRef: {name: neo4j-credentials, key: NEO4J_URI}}
+            - name: CONSOLIDATOR_NEO4J_USER
+              valueFrom: {secretKeyRef: {name: neo4j-credentials, key: NEO4J_USER}}
+            - name: CONSOLIDATOR_NEO4J_PASSWORD
+              valueFrom: {secretKeyRef: {name: neo4j-credentials, key: NEO4J_PASSWORD}}
+            - name: EVENTS_DATABASE_URL
+              valueFrom: {secretKeyRef: {name: fontem-postgres-credentials, key: EVENTS_DATABASE_URL}}
