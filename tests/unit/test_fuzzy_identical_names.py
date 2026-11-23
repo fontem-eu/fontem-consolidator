@@ -16,6 +16,7 @@ import pytest
 from src.consolidator.rules.base import Candidate, Entity
 from src.consolidator.rules.company.fuzzy import (
     NAMES_DIFFER_CONFIDENCE,
+    SINGLE_TOKEN_CONFIDENCE,
     FuzzyNameSameCountry,
     ambiguous_name,
     bare_side,
@@ -291,3 +292,20 @@ async def test_unread_relatives_fail_closed():
     with patch("src.consolidator.neo4j.client.get_driver", AsyncMock(return_value=driver)):
         out = await rule.find_candidates(entity)
     assert out[0].context["ambiguous_name"] == "relatives_unread"
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Sanrosan, S. A.", "Sanrosan, S.A"),
+    ("TECNOAMBIENTE, S.L.U.", "TECNOAMBIENTE, SLU"),
+    ("Softronic Aktiebolag", "Softronic AB"),
+])
+def test_one_word_in_either_spelling_rests_on_one_token(a, b):
+    """ "S. A." survives _normalise where "SA" does not, so one spelling
+    reads as two words. Either order is one uncorroborated word (prod
+    asserted these one way round on 2026-11-23 and the demotion scan,
+    reading the other, demoted them)."""
+    for x, y in ((a, b), (b, a)):
+        confidence, details = review_cap(_node(x, country="ESP"), _node(y, country="ESP"), 1.0)
+        assert confidence == SINGLE_TOKEN_CONFIDENCE < AUTO
+        assert details["single_token_match"] is True
+        assert demotion_reason(_node(x, country="ESP"), _node(y, country="ESP")) == "single_token"
