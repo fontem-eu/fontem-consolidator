@@ -10,7 +10,9 @@ Company on both ends.
 # pylint: disable=protected-access,attribute-defined-outside-init
 import asyncio
 import io
+from datetime import datetime, time as dtime
 from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
 
 from src.consolidator import demote_fuzzy_names as dm
 from src.consolidator import demotion
@@ -109,18 +111,20 @@ def test_a_run_demotes_through_demotion_with_company_on_both_ends():
     scan = _scan(EDGES)
     spec_seen = {}
 
-    async def _demote(_driver, _database, spec, pairs, *, batch):
-        spec_seen.update(spec=spec, pairs=pairs, batch=batch)
+    async def _demote(_driver, _database, spec, pairs, *, batch, pace):
+        spec_seen.update(spec=spec, pairs=pairs, batch=batch, pace=pace)
         return len(pairs), True
 
     class _Opts:
         dry_run, batch, page, kept_sample = False, 50, 10, 5
+        pause, window, tz, no_pairs = 1.5, None, "Europe/Lisbon", False
 
     async def _scan_graph(*_a, **_k):
         return scan
 
     with patch.object(dm, "scan_graph", _scan_graph), \
          patch.object(dm.demotion, "demote", _demote), \
+         patch.object(dm.demotion, "repair_stranded", AsyncMock(return_value=0)), \
          patch("src.consolidator.neo4j.client.get_driver", AsyncMock()), \
          patch("src.consolidator.neo4j.client.close_driver", AsyncMock()):
         out = io.StringIO()
@@ -129,6 +133,7 @@ def test_a_run_demotes_through_demotion_with_company_on_both_ends():
     assert (spec.source_label, spec.target_label, spec.rule) == (
         "Company", "Company", "fuzzy_name_same_country")
     assert [p["source_id"] for p in spec_seen["pairs"]] == ["a2", "a3"]
+    assert (spec_seen["pace"].batch, spec_seen["pace"].pause) == (50, 1.5)
     assert '"demoted": 2' in out.getvalue()
 
 
@@ -149,3 +154,23 @@ def test_kept_pairs_are_counted_and_sampled_not_listed():
     assert len(scan.kept_sample) == 10
     assert len({p["source_id"] for p in scan.kept_sample}) == 10
     assert any(int(p["source_id"][1:]) >= 10 for p in scan.kept_sample)
+
+
+def test_a_window_open_now_runs_now_and_a_closed_one_opens_tomorrow():
+    tz = ZoneInfo("Europe/Lisbon")
+    start, end = dtime(9, 45), dtime(19, 30)
+    now = datetime(2026, 11, 23, 12, 0, tzinfo=tz)
+    assert dm.next_window(now, start, end) == (now, datetime(2026, 11, 23, 19, 30, tzinfo=tz))
+    early = datetime(2026, 11, 24, 7, 0, tzinfo=tz)
+    assert dm.next_window(early, start, end)[0] == datetime(2026, 11, 24, 9, 45, tzinfo=tz)
+    late = datetime(2026, 11, 23, 19, 30, tzinfo=tz)
+    assert dm.next_window(late, start, end) == (
+        datetime(2026, 11, 24, 9, 45, tzinfo=tz), datetime(2026, 11, 24, 19, 30, tzinfo=tz))
+
+
+def test_a_stranded_pair_is_proposed_like_any_demoted_one():
+    a = {"name": "SIA GP Projects", "country": "LVA"}
+    b = {"name": "SIA GPT Projects", "country": "LVA"}
+    confidence, details = dm._propose_stranded(a, b)
+    assert confidence < AUTO
+    assert details["demotion_reason"] == "names_differ"

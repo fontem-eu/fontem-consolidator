@@ -32,6 +32,15 @@ Usage::
 
     python -m src.consolidator.demote_fuzzy_names --dry-run --report /tmp/r.json
     python -m src.consolidator.demote_fuzzy_names --batch 200
+    python -m src.consolidator.demote_fuzzy_names --batch 200 --pause 1 \
+        --window 09:45-19:30 --tz Europe/Lisbon --no-pairs
+
+--window makes one process work through daytime windows: outside the
+window it sleeps; each window starts by finishing pairs an interrupted run
+left blocked (demotion.repair_stranded), scans afresh and demotes until
+the window closes; it exits once a scan finds nothing left to demote. A
+killed run is resumed by starting it again. --no-pairs keeps the 300k
+demoted pairs out of the report (prod: the Job's log).
 
 Run it as its own Job, or a process with the consolidator's environment
 (Neo4j, EVENTS_DATABASE_URL). A run that stops short exits 1.
@@ -45,8 +54,9 @@ import random
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from typing import TextIO
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 from rapidfuzz.distance import JaroWinkler
@@ -228,21 +238,68 @@ def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool]) -> dict:
     }
 
 
+def next_window(now: datetime, start: dtime, end: dtime) -> tuple[datetime, datetime]:
+    """The work window `now` is in, or the next one: (opens, closes), in
+    `now`'s timezone. A window closed for today opens again tomorrow."""
+    day = now.date()
+    opens = datetime.combine(day, start, now.tzinfo)
+    closes = datetime.combine(day, end, now.tzinfo)
+    if now >= closes:
+        opens, closes = opens + timedelta(days=1), closes + timedelta(days=1)
+    return max(opens, now), closes
+
+
+def _parse_window(text: str) -> tuple[dtime, dtime]:
+    start, end = (dtime.fromisoformat(t.strip()) for t in text.split("-"))
+    if end <= start:
+        raise ValueError(f"--window {text}: the window must close after it opens")
+    return start, end
+
+
+def _propose_stranded(a: dict, b: dict) -> tuple[float, dict]:
+    reason = demotion_reason(a, b) or "interrupted"
+    return proposal(a, b, reason)
+
+
+async def run_once(driver, opts: argparse.Namespace, out: TextIO,
+                   until: float | None = None) -> bool:
+    """Repair, scan, demote (until `until`), write the report. True when
+    nothing is left to demote."""
+    if not opts.dry_run:
+        await demotion.repair_stranded(driver, settings.neo4j_database, SPEC, _propose_stranded)
+    scan = await scan_graph(driver, settings.neo4j_database, opts.page, opts.kept_sample)
+    logger.info("{mode}: {n} assertions by {rule}; {k} kept, {d} to demote",
+                mode="DRY RUN" if opts.dry_run else "scan", n=len(scan.seen), rule=RULE,
+                k=scan.kept, d=len(scan.demote))
+    outcome = (0, True) if opts.dry_run else await demotion.demote(
+        driver, settings.neo4j_database, SPEC, scan.demote, batch=opts.batch,
+        pace=demotion.Pace(batch=opts.batch, pause=opts.pause, until=until))
+    rep = report(scan, dry_run=opts.dry_run, outcome=outcome)
+    if opts.no_pairs:
+        rep.pop("demote")
+    json.dump(rep, out, indent=1, ensure_ascii=False)
+    out.write("\n")
+    out.flush()
+    return outcome[1]
+
+
 async def run(opts: argparse.Namespace, out: TextIO) -> bool:
-    """Scan, optionally demote, write the report. True when complete."""
+    """Once, or window by window until nothing is left. True when complete."""
     from src.consolidator.neo4j.client import close_driver, get_driver  # pylint: disable=import-outside-toplevel
     driver = await get_driver()
     try:
-        scan = await scan_graph(driver, settings.neo4j_database, opts.page, opts.kept_sample)
-        logger.info("{mode}: {n} assertions by {rule}; {k} kept, {d} to demote",
-                    mode="DRY RUN" if opts.dry_run else "scan", n=len(scan.seen), rule=RULE,
-                    k=scan.kept, d=len(scan.demote))
-        outcome = (0, True) if opts.dry_run else await demotion.demote(
-            driver, settings.neo4j_database, SPEC, scan.demote, batch=opts.batch)
-        json.dump(report(scan, dry_run=opts.dry_run, outcome=outcome),
-                  out, indent=1, ensure_ascii=False)
-        out.write("\n")
-        return outcome[1]
+        if not opts.window:
+            return await run_once(driver, opts, out)
+        start, end = _parse_window(opts.window)
+        tz = ZoneInfo(opts.tz)
+        while True:
+            opens, closes = next_window(datetime.now(tz), start, end)
+            wait = (opens - datetime.now(tz)).total_seconds()
+            if wait > 0:
+                logger.info("demote: outside the window; resuming at {t}", t=opens.isoformat())
+                await asyncio.sleep(wait)
+            if await run_once(driver, opts, out, until=closes.timestamp()):
+                return True
     finally:
         await close_driver()
 
@@ -251,6 +308,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--dry-run", action="store_true", help="scan and report; change nothing")
     parser.add_argument("--batch", type=int, default=200, help="pairs per RetractSameAs batch")
+    parser.add_argument("--pause", type=float, default=0.0, help="seconds to rest between batches")
+    parser.add_argument("--window", help="work only between these local times, e.g. 09:45-19:30")
+    parser.add_argument("--tz", default="Europe/Lisbon", help="the window's timezone")
+    parser.add_argument("--no-pairs", action="store_true",
+                        help="leave the demoted pairs out of the report")
     parser.add_argument("--page", type=int, default=10_000,
                         help="companies per scan transaction (prod limits one to 90 s)")
     parser.add_argument("--kept-sample", type=int, default=500,
