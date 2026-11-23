@@ -19,6 +19,7 @@ from src.consolidator.rules.company.exact_identifiers import (
 from src.consolidator.rules.company.fuzzy import FuzzyNameSameCountry
 from src.consolidator.rules.company.ml_match import MlCompanyMatch
 from src.consolidator.rules.company.name_country import ExactNameCountryMatch
+from src.consolidator.rules.company.register_number import ExactRegisterNumberMatch
 from src.consolidator.rules.company.successor import SuccessorLeiMatch
 from src.consolidator.rules.gds.node_similarity import (
     GdsNodeSimilarityAuthority,
@@ -43,6 +44,9 @@ def load_all() -> None:
     register(ExactLeiMatch())
     register(ExactCikMatch())
     register(ExactVatMatch())
+    # The national register number (0.99): the country's nationwide number,
+    # a VAT that embeds it, or the same number in the same register.
+    register(ExactRegisterNumberMatch())
     # Succession consolidation (active + retired LEI → merge, preserve retired
     # in historic_leis). 0.98 confidence — runs after exact-id rules.
     register(SuccessorLeiMatch())
