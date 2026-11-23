@@ -606,8 +606,8 @@ def review_cap(a: dict, b: dict, sim: float, *,
     where a pair is routed to an assertion or to review:
     - names that are not the same name (same_company_name) are capped at
       NAMES_DIFFER_CONFIDENCE, whatever they score;
-    - the same name resting on one uncorroborated token is capped at
-      SINGLE_TOKEN_CONFIDENCE (_rests_on_one_token);
+    - the same name resting on one uncorroborated token, in either
+      spelling, is capped at SINGLE_TOKEN_CONFIDENCE (_rests_on_one_token);
     - the same name that more than one firm may carry (`ambiguity`, from
       ambiguous_name) is capped at NAMES_DIFFER_CONFIDENCE;
     - the same name otherwise is asserted: emitted at no less than
@@ -620,10 +620,14 @@ def review_cap(a: dict, b: dict, sim: float, *,
     if not same_company_name(a, b):
         details["names_differ"] = True
         return min(sim, NAMES_DIFFER_CONFIDENCE), details
-    norm = _normalise(a.get("name") or "")
-    if _rests_on_one_token(norm, a, b):
+    # Either spelling: _normalise strips "SA" but not "S. A.", so
+    # "Sanrosan SA" is one word and "Sanrosan, S. A." looks like two. Read
+    # one side only and the verdict hangs on which node comes first.
+    one = next((n for n in (_normalise(a.get("name") or ""), _normalise(b.get("name") or ""))
+                if _rests_on_one_token(n, a, b)), None)
+    if one is not None:
         details["single_token_match"] = True
-        details["uncorroborated_token"] = norm
+        details["uncorroborated_token"] = one
         return min(sim, SINGLE_TOKEN_CONFIDENCE), details
     if ambiguity:
         details["ambiguous_name"] = ambiguity
