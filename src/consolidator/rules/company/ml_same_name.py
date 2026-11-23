@@ -89,7 +89,8 @@ class MlSameNameMatch(Rule):
         return profiles, population
 
     @staticmethod
-    def _score(entity: Entity, hits: list[dict], profiles: dict, population: dict) -> list[Candidate]:
+    def _score(entity: Entity, hits: list[dict], profiles: dict,
+               population: dict) -> list[Candidate]:
         model = _model()
         mine = profiles.get(entity.id) or Profile(name=entity.properties["name"],
                                                   country=entity.properties["country"])
