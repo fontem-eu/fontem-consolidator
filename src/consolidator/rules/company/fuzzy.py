@@ -484,8 +484,7 @@ def relatives_prefix(a: dict, b: dict) -> str:
 #: 15 s for 100 names; with the hint, milliseconds).
 RELATIVES_QUERY = """
 UNWIND $rows AS row
-CALL {
-  WITH row
+CALL (row) {
   MATCH (x:Company)
   USING INDEX x:Company(name_clean)
   WHERE x.name_clean STARTS WITH row.prefix AND x.country = row.country
