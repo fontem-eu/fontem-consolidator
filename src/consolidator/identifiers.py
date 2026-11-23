@@ -159,24 +159,28 @@ def canon_registration_number(raw: str | None) -> str | None:
 #: number is issued separately (EE, LT, NL, DE, AT, PL, SK, SI, HU, EL,
 #: ES, LU, IE, MT, CY). A VAT group's number legitimately differs from a
 #: member's register number; that costs a proposal, never a false merge.
+_LV_REGISTER = re.compile(r"^([4-9]\d{10})$")
+_BE_ENTERPRISE = re.compile(r"^([01]\d{9})$")
+_EIGHT_DIGITS = re.compile(r"^(\d{8})$")  # FI Business ID, CZ IČO
+_PT_NIPC = re.compile(r"^([5-9]\d{8})$")
 _VAT_REGISTER_PART: dict[str, re.Pattern] = {
-    "LV": re.compile(r"^([4-9]\d{10})$"),
-    "BE": re.compile(r"^([01]\d{9})$"),
-    "FI": re.compile(r"^(\d{8})$"),
+    "LV": _LV_REGISTER,
+    "BE": _BE_ENTERPRISE,
+    "FI": _EIGHT_DIGITS,
     "SE": re.compile(r"^(\d{10})01$"),
     "FR": re.compile(r"^[A-Z0-9]{2}(\d{9})$"),
-    "CZ": re.compile(r"^(\d{8})$"),
-    "PT": re.compile(r"^([5-9]\d{8})$"),
+    "CZ": _EIGHT_DIGITS,
+    "PT": _PT_NIPC,
 }
 _REGISTER_NUMBER: dict[str, re.Pattern] = {
-    "LV": re.compile(r"^([4-9]\d{10})$"),
-    "BE": re.compile(r"^([01]\d{9})$"),
-    "FI": re.compile(r"^(\d{8})$"),
+    "LV": _LV_REGISTER,
+    "BE": _BE_ENTERPRISE,
+    "FI": _EIGHT_DIGITS,
     "SE": re.compile(r"^(\d{10})$"),
     # A SIREN, or a SIRET whose first 9 digits are one.
     "FR": re.compile(r"^(\d{9})(?:\d{5})?$"),
-    "CZ": re.compile(r"^(\d{8})$"),
-    "PT": re.compile(r"^([5-9]\d{8})$"),
+    "CZ": _EIGHT_DIGITS,
+    "PT": _PT_NIPC,
 }
 
 
