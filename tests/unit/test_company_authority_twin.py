@@ -158,6 +158,26 @@ async def test_a_short_name_with_a_body_and_a_place_is_asserted_when_unique():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("company, authority", [
+    ("CSC VITAE, SA", "CSCVITAE, S. A."),
+    ("CSCVITAE, S. A.", "CSC VITAE, SA"),
+    ("Casa de Lima", "CASA DE LIMA"),
+])
+async def test_a_connective_is_no_place(company, authority):
+    """ "sa" and "de" tie a name together; they name no kind of body, so
+    a short name holding one is proposed, whichever spelling comes first."""
+    d = await _resolve(_company(company, country="ESP"), _authority(authority, country="ESP"))
+    assert d.action == "flag"
+
+
+@pytest.mark.asyncio
+async def test_a_kind_of_body_in_either_spelling_names_a_place():
+    d = await _resolve(_company("MIASTOKONIN", country="POL"),
+                       _authority("Miasto Konin", country="POL"))
+    assert d.action == "merge" and d.details["assert_reason"] == "unique_name"
+
+
+@pytest.mark.asyncio
 async def test_a_short_name_an_identifier_corroborates_is_asserted():
     d = await _resolve(_company("Stimpex", vat="RO326768"),
                        _authority("STIMPEX", national_id="RO326768"), twins=2)

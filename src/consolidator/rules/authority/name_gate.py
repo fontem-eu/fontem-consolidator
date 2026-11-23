@@ -45,6 +45,7 @@ from __future__ import annotations
 import re
 
 from src.consolidator.rules.company.authority_twin import (
+    _CONNECTIVES,
     _LEGAL_WORDS,
     _TEMPLATE_WORDS,
     _WORD,
@@ -168,8 +169,10 @@ def is_generic(name: str | None) -> bool:
 
 
 def _names_a_place(name: str | None) -> bool:
-    """A kind of body next to a word of its own: "Gmina Kietrz", "Stadt Vacha"."""
-    return any(w in _GENERIC_WORDS for w in _words(name)) and not is_generic(name)
+    """A kind of body next to a word of its own: "Gmina Kietrz", "Stadt
+    Vacha". A connective ("de", "sa") is no kind of body."""
+    return (any(w in _GENERIC_WORDS and w not in _CONNECTIVES for w in _words(name))
+            and not is_generic(name))
 
 
 def number(value: object) -> str:
@@ -239,10 +242,14 @@ def _pair_hold(a: dict, b: dict, na: str, nb: str) -> str | None:
     return None
 
 
-def _name_hold(name: str | None, group: list[dict]) -> str | None:
+def _name_hold(a: dict, b: dict, group: list[dict]) -> str | None:
     """Why the name alone does not make the pair one body: too short to
-    mean something, or its nodes say it is more than one body."""
-    if _clean_len(name) < SHORT_NAME and not _names_a_place(name):
+    mean something, or its nodes say it is more than one body. Both
+    spellings are read, so the verdict does not hang on which node comes
+    first."""
+    names = [n for n in (a.get("name"), b.get("name")) if n]
+    if (_clean_len(names[0] if names else None) < SHORT_NAME
+            and not any(_names_a_place(n) for n in names)):
         return "short_name"
     evidence = group_evidence(group)
     return f"name_shared_across_{evidence}" if evidence else None
@@ -259,5 +266,5 @@ def gate(a: dict, b: dict, group: list[dict]) -> tuple[str | None, str | None]:
     region = nuts3(a.get("nuts"))
     if hold is None and region and region == nuts3(b.get("nuts")):
         return "region", None
-    hold = hold or _name_hold(a.get("name") or b.get("name"), group)
+    hold = hold or _name_hold(a, b, group)
     return (None, hold) if hold else ("unique_name", None)
