@@ -75,26 +75,16 @@ def from_contracts(name: str, country: str | None, contracts: list[dict]) -> Pro
     Each row: buyer, buyer_contracts, nuts, cpv, year, value. Any may be
     None; a row with a buyer but nothing else still counts as a contract.
     """
-    buyers: Counter[str] = Counter()
-    buyer_contracts: dict[str, int] = {}
-    nuts: Counter[str] = Counter()
-    cpv: Counter[str] = Counter()
-    years: Counter[str] = Counter()
-    values: list[float] = []
-    for row in contracts:
-        if row.get("buyer"):
-            buyers[row["buyer"]] += 1
-            if row.get("buyer_contracts"):
-                buyer_contracts[row["buyer"]] = int(row["buyer_contracts"])
-        if row.get("nuts"):
-            nuts[str(row["nuts"])] += 1
-        if row.get("cpv"):
-            cpv[str(row["cpv"])[:8]] += 1
-        if row.get("year"):
-            years[str(row["year"])[:4]] += 1
-        value = row.get("value")
-        if isinstance(value, (int, float)) and value > 0:
-            values.append(math.log10(value))
+    def present(key: str) -> list:
+        return [row[key] for row in contracts if row.get(key)]
+
+    buyers = Counter(present("buyer"))
+    buyer_contracts = {row["buyer"]: int(row["buyer_contracts"]) for row in contracts
+                       if row.get("buyer") and row.get("buyer_contracts")}
+    nuts = Counter(str(v) for v in present("nuts"))
+    cpv = Counter(str(v)[:8] for v in present("cpv"))
+    years = Counter(str(v)[:4] for v in present("year"))
+    values = [math.log10(v) for v in present("value") if isinstance(v, (int, float)) and v > 0]
     return Profile(
         name=name, country=country, buyers=dict(buyers), buyer_contracts=buyer_contracts,
         nuts=dict(nuts), cpv=dict(cpv), years=dict(years),
