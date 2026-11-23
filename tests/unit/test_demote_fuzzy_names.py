@@ -10,7 +10,7 @@ Company on both ends.
 # pylint: disable=protected-access,attribute-defined-outside-init
 import asyncio
 import io
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, timezone
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -174,3 +174,9 @@ def test_a_stranded_pair_is_proposed_like_any_demoted_one():
     confidence, details = dm._propose_stranded(a, b)
     assert confidence < AUTO
     assert details["demotion_reason"] == "names_differ"
+
+
+def test_utc_needs_no_tz_database():
+    """The image has no tz database; a window in UTC must still work."""
+    assert dm._zone("UTC") is timezone.utc
+    assert dm._zone("utc") is timezone.utc
