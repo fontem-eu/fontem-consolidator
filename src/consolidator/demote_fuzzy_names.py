@@ -256,6 +256,15 @@ def _parse_window(text: str) -> tuple[dtime, dtime]:
     return start, end
 
 
+def _zone(name: str):
+    """The window's timezone. "UTC" needs no tz database, which the image
+    does not carry (Chainguard python has no /usr/share/zoneinfo and
+    tzdata is not installed): Lisbon is UTC until the end of March."""
+    if name.upper() in ("UTC", "Z"):
+        return timezone.utc
+    return ZoneInfo(name)
+
+
 def _propose_stranded(a: dict, b: dict) -> tuple[float, dict]:
     reason = demotion_reason(a, b) or "interrupted"
     return proposal(a, b, reason)
@@ -291,7 +300,7 @@ async def run(opts: argparse.Namespace, out: TextIO) -> bool:
         if not opts.window:
             return await run_once(driver, opts, out)
         start, end = _parse_window(opts.window)
-        tz = ZoneInfo(opts.tz)
+        tz = _zone(opts.tz)
         while True:
             opens, closes = next_window(datetime.now(tz), start, end)
             wait = (opens - datetime.now(tz)).total_seconds()
