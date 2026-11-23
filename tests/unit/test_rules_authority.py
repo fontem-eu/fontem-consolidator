@@ -52,21 +52,49 @@ async def test_authority_id_match_merges():
     assert (await rule.resolve(entity, cands[0])).action == "merge"
 
 
+def _authority(aid, name, **props):
+    return {"authority_id": aid, "name": name, "country": "POL", **props}
+
+
 @pytest.mark.asyncio
-async def test_authority_name_country_merges():
+async def test_authority_name_country_merges_one_body():
+    """Two spellings of a name only one body carries are asserted."""
     rule = ExactNameCountryMatchAuthority()
-    entity = Entity(
-        "Authority",
-        "auth-1",
-        {"authority_id": "auth-1", "name": "Ministry of Finance", "country": "FR"},
-    )
-    rec = {
-        "a": {
-            "authority_id": "auth-2",
-            "name": "Ministry of Finance",
-            "country": "FR",
-        }
-    }
+    entity = Entity("Authority", "auth-1", _authority(
+        "auth-1", "Okręgowy Szpital Kolejowy w Katowicach – s.p.z.o.z.", nuts="PL22A"))
+    rec = {"a": _authority("auth-2", "Okręgowy Szpital Kolejowy w Katowicach SPZOZ")}
     cands = await _find(rule, entity, [rec])
     assert len(cands) == 1
-    assert (await rule.resolve(entity, cands[0])).action == "merge"
+    decision = await rule.resolve(entity, cands[0])
+    assert decision.action == "merge"
+    assert decision.details["assert_reason"] == "unique_name"
+
+
+@pytest.mark.asyncio
+async def test_authority_name_country_proposes_a_generic_name():
+    """"Ministry of Finance" is a ministry at every level: proposed."""
+    rule = ExactNameCountryMatchAuthority()
+    entity = Entity("Authority", "auth-1", {
+        "authority_id": "auth-1", "name": "Ministry of Finance", "country": "FR"})
+    rec = {"a": {"authority_id": "auth-2", "name": "Ministry of Finance", "country": "FR"}}
+    cands = await _find(rule, entity, [rec])
+    decision = await rule.resolve(entity, cands[0])
+    assert decision.action == "flag"
+    assert decision.details["propose_reason"] == "generic_name"
+
+
+@pytest.mark.asyncio
+async def test_authority_name_country_reads_every_node_with_the_name():
+    """The gate sees the whole name group, this node included: a third
+    node in another region makes the name more than one body."""
+    rule = ExactNameCountryMatchAuthority()
+    entity = Entity("Authority", "auth-1", _authority("auth-1", "Gmina Rogoźno"))
+    recs = [{"a": _authority("auth-2", "Gmina  Rogoźno")},
+            {"a": _authority("auth-3", "Gmina Rogóźno", nuts="PL616")},
+            {"a": _authority("auth-4", "GMINA ROGOŹNO", nuts="PL418")}]
+    cands = await _find(rule, entity, recs)
+    assert len(cands[0].context["group"]) == 4
+    decision = await rule.resolve(entity, cands[0])
+    assert decision.action == "flag"
+    assert decision.details["propose_reason"] == "name_shared_across_regions"
+    assert decision.details["authorities_with_name"] == 4

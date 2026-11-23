@@ -6,6 +6,7 @@ import unicodedata
 from rapidfuzz.distance import JaroWinkler
 
 from src.config import settings
+from src.consolidator.rules.authority import name_gate
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 
 _LUCENE_SPECIAL = re.compile(r'[+\-&|!(){}\[\]^"~*?:\\/]')
@@ -115,8 +116,18 @@ class ExactAuthorityIdMatch(Rule):
 
 
 class ExactNameCountryMatchAuthority(Rule):
+    """Two :Authority with one cleaned name in one country: TED's spellings
+    of one buyer, or many buyers that share a generic name. Asserted only
+    on a matching registry number, the same NUTS-3 region, or a name no
+    evidence says is more than one body (name_gate.gate); proposed
+    otherwise."""
     name = "exact_name_country_match_authority"
-    description = "Two :Authority with same (name, country) → merge."
+    description = (
+        "Two :Authority with the same cleaned name and country → assert "
+        ":SAME_AS when the national_id numbers agree, both sit in one NUTS-3 "
+        "region, or the name is unique (not generic, and none of the nodes "
+        "with it disagree on region or number); otherwise propose."
+    )
     entity_types = {"Authority"}
     confidence = 0.95
     action = "merge"
@@ -149,24 +160,37 @@ class ExactNameCountryMatchAuthority(Rule):
                 self_id=entity.id,
             )
             records = [record async for record in result]
-        out = []
-        for rec in records:
-            props = dict(rec["a"])
-            out.append(
-                Candidate(entity=Entity("Authority", props["authority_id"], props), context={})
+        others = [dict(rec["a"]) for rec in records]
+        # Every node with the name, this one included: what the gate
+        # reads to tell one body's spellings from many bodies' one name.
+        group = [_evidence(entity.properties)] + [_evidence(p) for p in others]
+        return [
+            Candidate(
+                entity=Entity("Authority", props["authority_id"], props),
+                context={"group": group},
             )
-        return out
+            for props in others
+        ]
 
     async def resolve(self, entity: Entity, candidate: Candidate) -> Decision:
+        group = candidate.context.get("group") or [
+            _evidence(entity.properties), _evidence(candidate.entity.properties)]
+        reason, hold = name_gate.gate(entity.properties, candidate.entity.properties, group)
         return Decision(
             rule_name=self.name,
-            action="merge",
+            action="merge" if reason else "flag",
             source_id=entity.id,
             target_id=candidate.entity.id,
             confidence=self.confidence,
             entity_type="Authority",
-            details={},
+            details={"assert_reason": reason, "propose_reason": hold,
+                     "authorities_with_name": len(group)},
         )
+
+
+def _evidence(props: dict) -> dict:
+    """What the gate reads of a node with the name."""
+    return {"nuts": props.get("nuts"), "national_id": props.get("national_id")}
 
 
 class ExactNameAnyCountryAuthority(Rule):
