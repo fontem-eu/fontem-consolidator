@@ -164,13 +164,47 @@ async def test_a_former_name_among_the_aliases_counts():
 
 @pytest.mark.asyncio
 async def test_legal_forms_and_generic_words_are_no_shared_word():
-    d = await _resolve(_co(name="Baltic Group SIA", registered_as="40003707863"),
-                       _co(name='AS "Baltic Group"', vat="LV40003707863"))
+    d = await _resolve(_co(name="Baltic Holding Group SIA", registered_as="40003707863"),
+                       _co(name='AS "Nordic Group"', vat="LV40003707863"))
     assert d.action == "flag"
     d = await _resolve(_co(name='Sabiedrība ar ierobežotu atbildību "RERE 04"',
                            registered_as="40003707863"),
                        _co(name='SIA "RERE MEISTARI"', vat="LV40003707863"))
     assert d.action == "merge"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bid", [
+    'PS "Vanpro un Nordserviss" biedrs SIA "Nordserviss"',
+    'SIA "Vanpro" un SIA "Nordserviss"',
+    "Konsorcijs Vanpro",
+])
+async def test_a_joint_bid_is_not_its_member(bid):
+    d = await _resolve(_co(name=bid, vat="LV40003707863"),
+                       _co(name='SIA "VANPRO"', registered_as="40003707863", lei=LEI_A))
+    assert d.action == "flag" and d.details["consortium"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("x, y", [
+    ('Sabiedrība ar ierobežotu atbildību "4.A"', "4.A, Sabiedrība ar ierobežotu atbildību"),
+    ("SIA GK Capital", 'SIA "GK Capital"'),
+    ('SIA "Skonto Plan Ltd"', 'SIA "Skonto Plan Ltd"'),      # two forms, one firm
+    ('Sabiedrība ar ierobežotu atbildību "EZERMAĻI-3"', "SIA Ezermaļi3"),
+])
+async def test_short_or_generic_names_compare_whole(x, y):
+    d = await _resolve(_co(name=x, registered_as="40203054370"),
+                       _co(name=y, registered_as="40203054370", lei=LEI_A))
+    assert d.action == "merge"
+
+
+@pytest.mark.asyncio
+async def test_an_lei_record_does_not_take_a_number_another_lei_carries():
+    """Shared, 2026-11-23: two LEIs of "Premier Restaurants Latvia" each
+    merged the one register company, joining both LEIs in one cluster."""
+    d = await _resolve(_co(registered_as="40003189347", lei=LEI_A),
+                       _co(registered_as="40003189347"), leis=2)
+    assert d.action == "flag" and d.details["ambiguous"] == "number_on_several_leis"
 
 
 @pytest.mark.asyncio
