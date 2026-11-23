@@ -13,6 +13,23 @@ Pipeline:
      6"): a number in a name is an identifier, not a typo.
   5. Emit :SAME_AS at the actual similarity score (not clamped) when
      sim >= settings.fuzzy_name_threshold.
+  6. Assert (score >= auto_merge_threshold) only when the two names are
+     the SAME name -- identical once legal form, punctuation, quotes,
+     case and diacritics are set aside (legal_forms.same_name) -- no
+     identifier conflicts (VAT against register number included, see
+     conflict.vat_register_conflict), and no other registered firm the
+     name could mean (ambiguous_name: a bare brand of a group, homonym
+     firms with their own LEIs). Every other pair is capped below the
+     threshold, so it is proposed for review, never asserted.
+
+Why 6 (owner, 2026-11-23: "merged stuff has very low FPR"): Latvia's
+register load drew 57 fuzzy assertions on prod and 15 were two companies
+-- "A Tehnika" / "AD TEHNIKA", "GP Projects" / "GPT Projects", "M
+Holding" / "MF HOLDING", "E-MANAGEMENT" / "VE MANAGEMENT" all score
+>= 0.97, and Latvia's register keeps names that close apart on purpose.
+What the 42 correct ones differed in was the legal form, quotes, case or
+diacritics. The two typo variants among them ("Dobeles neerģija") now
+wait for a reviewer, which is the price of the bar.
 """
 
 import re
@@ -21,7 +38,9 @@ from loguru import logger
 from rapidfuzz.distance import JaroWinkler
 
 from src.config import settings
+from src.consolidator import identifiers
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
+from src.consolidator.rules.company.legal_forms import fold, name_key, name_words, same_name
 from src.consolidator.rules.conflict import find_conflict
 
 _LUCENE_SPECIAL = re.compile(r'[+\-&|!(){}\[\]^"~*?:\\/]')
@@ -126,6 +145,12 @@ _HARD_IDENTIFIERS = ("lei", "vat", "cik", "registered_as")
 #: floor, so these sort to the front of a queue ordered by ascending
 #: confidence — which is where a reviewer should meet them first.
 SINGLE_TOKEN_CONFIDENCE = 0.93
+
+#: Emitted instead of the raw similarity when the names are close but not
+#: the same name (legal_forms.same_name): a typo, an added or dropped
+#: letter or word, another legal form. Inside the review band and below
+#: auto_merge_threshold, so the pair is proposed and never asserted.
+NAMES_DIFFER_CONFIDENCE = 0.96
 
 
 def _has_hard_identifier(props: dict) -> bool:
@@ -302,7 +327,9 @@ class FuzzyNameSameCountry(Rule):
     description = (
         "Full-text candidate fetch + Jaro-Winkler similarity on normalised "
         "names (same country). Flags :SAME_AS above "
-        f"{settings.fuzzy_name_threshold}. Pairs with disagreeing hard IDs are skipped."
+        f"{settings.fuzzy_name_threshold}; asserts only the same name (legal form, "
+        "punctuation, quotes, case and diacritics aside) that no other registered "
+        "firm carries. Pairs with disagreeing hard IDs are skipped."
     )
     entity_types = {"Company"}
     confidence = 0.95  # upper bound; emitted confidence is the actual Jaro-Winkler score
@@ -366,9 +393,11 @@ class FuzzyNameSameCountry(Rule):
             if len(norm_other) < settings.fuzzy_min_distinctive_chars:
                 continue
             sim = JaroWinkler.normalized_similarity(norm_self, norm_other)
-            if sim < threshold:
-                continue
-            if not _shared_prefix_ok(norm_self, norm_other, threshold):
+            # The same name needs no score: what the score and the
+            # shared-prefix guard stand in for is the question it answers.
+            if not same_company_name(entity.properties, props) and (
+                sim < threshold or not _shared_prefix_ok(norm_self, norm_other, threshold)
+            ):
                 continue
             if not _numbers_agree(entity.properties["name"], props.get("name") or ""):
                 continue
@@ -378,6 +407,7 @@ class FuzzyNameSameCountry(Rule):
                     context={"jw_similarity": sim, "raw_score": float(rec["score"])},
                 )
             )
+        await _mark_ambiguous_names(driver, entity, out)
         return out
 
     async def resolve(self, entity: Entity, candidate: Candidate) -> Decision:
@@ -397,30 +427,237 @@ class FuzzyNameSameCountry(Rule):
                 },
             )
         sim = float(candidate.context.get("jw_similarity", 0.0))
-        details: dict = {"jw_similarity": sim}
-        norm = _normalise(entity.properties.get("name") or "")
-        if _rests_on_one_token(norm, entity.properties, candidate.entity.properties):
-            # Keep it as a candidate, but not as an auto-merge: the
-            # emitted confidence is what the engine compares against
-            # auto_merge_threshold, so capping it here routes the pair
-            # to review instead of merging it silently.
-            details["single_token_match"] = True
-            details["uncorroborated_token"] = norm
-            return Decision(
-                rule_name=self.name,
-                action="flag",
-                source_id=entity.id,
-                target_id=candidate.entity.id,
-                confidence=min(sim, SINGLE_TOKEN_CONFIDENCE),
-                entity_type="Company",
-                details=details,
-            )
+        confidence, details = review_cap(
+            entity.properties, candidate.entity.properties, sim,
+            ambiguity=candidate.context.get("ambiguous_name"),
+        )
         return Decision(
             rule_name=self.name,
             action="flag",
             source_id=entity.id,
             target_id=candidate.entity.id,
-            confidence=sim,
+            confidence=confidence,
             entity_type="Company",
             details=details,
         )
+
+
+def same_company_name(a: dict, b: dict) -> bool:
+    """legal_forms.same_name in `a`'s country. Lot markers stay part of
+    the name here: without them "Los 17 Rahmenvereinbarungspartner 3" and
+    "Los 40 Rahmenvereinbarungspartner 3" -- placeholders, not firms --
+    read as one name (shared, 2026-11-23)."""
+    return same_name(a.get("name") or "", b.get("name") or "", a.get("country"))
+
+
+def bare_side(a: dict, b: dict) -> dict | None:
+    """The side that is a bare name -- no legal form, no hard identifier
+    -- when the other carries a legal form; None otherwise. "pierre fabre"
+    from a tender notice next to "PIERRE FABRE SA" is one: the notice did
+    not say which Pierre Fabre company it meant."""
+    country = a.get("country")
+    forms_a, forms_b = name_key(a.get("name") or "", country)[1], name_key(
+        b.get("name") or "", country)[1]
+    if not forms_a and forms_b and not _has_hard_identifier(a):
+        return a
+    if not forms_b and forms_a and not _has_hard_identifier(b):
+        return b
+    return None
+
+
+def _clean(name: str) -> str:
+    """What apoc.text.clean makes of a name, near enough: the sink's
+    name_clean, used when a node does not carry it."""
+    return re.sub(r"[\W_]+", "", fold(name)).lower()
+
+
+def relatives_prefix(a: dict, b: dict) -> str:
+    """The name_clean prefix a pair's relatives are read by: the shorter
+    of the two, so a bare name finds the firms that extend it."""
+    return min((n.get("name_clean") or _clean(n.get("name") or "") for n in (a, b)), key=len)
+
+
+#: A pair's relatives: companies in its country whose name_clean starts
+#: with relatives_prefix. 50 is plenty to see a second firm. The hint is
+#: not optional: left alone the planner seeks the country index and
+#: filters every company of the country by prefix (shared, 2026-11-23:
+#: 15 s for 100 names; with the hint, milliseconds).
+RELATIVES_QUERY = """
+UNWIND $rows AS row
+CALL (row) {
+  MATCH (x:Company)
+  USING INDEX x:Company(name_clean)
+  WHERE x.name_clean STARTS WITH row.prefix AND x.country = row.country
+  WITH x LIMIT 50
+  RETURN collect(x {.name, .lei, .vat, .cik, .registered_as}) AS relatives
+}
+RETURN row.key AS key, relatives
+"""
+
+#: The identifiers that tell homonym firms apart, as they are compared.
+#: Register-issued only: VAT numbers come mostly from tender notices, and
+#: two of them on one name are as often one firm mistyped as two firms
+#: (shared, 2026-11-23: Janssen-Cilag Polska PL5222665719 / PL5122665719,
+#: Fresenius Kabi CZ25135228 / CZ25135225, a REGON padded into a VAT).
+_REGISTER_IDS = (("lei", identifiers.canon_lei), ("cik", identifiers.canon_cik),
+                 ("registered_as", identifiers.canon_registration_number))
+
+
+def _brand_family(bare: dict, formed: dict, relatives: list[dict]) -> bool:
+    """A registered relative whose name is the bare name plus more words
+    ("Pierre Fabre Médicament") or the bare name under another legal form
+    than `formed`'s: the bare record could be that firm."""
+    country = formed.get("country")
+    words = name_words(bare.get("name") or "", country)[0]
+    forms = name_key(formed.get("name") or "", country)[1]
+    for rel in relatives:
+        rel_words, rel_forms = name_words(
+            _name_part(_LOT_MARKER.sub(" ", rel.get("name") or "")), country)
+        if rel_words[:len(words)] != words:
+            continue
+        if len(rel_words) > len(words) or (rel_forms and rel_forms != forms):
+            return True
+    return False
+
+
+def _homonym_firms(a: dict, b: dict, relatives: list[dict]) -> bool:
+    """Relatives with the pair's very name and form whose register-issued
+    identifiers name two firms -- two LEIs, two register numbers: the
+    name alone cannot say which of them a record means."""
+    country = a.get("country")
+    key, forms = name_key(a.get("name") or "", country)
+    forms = forms or name_key(b.get("name") or "", country)[1]
+    seen: dict[str, set] = {prop: set() for prop, _ in _REGISTER_IDS}
+    for rel in relatives:
+        rel_key, rel_forms = name_key(_name_part(rel.get("name") or ""), country)
+        if rel_key != key or (forms and rel_forms and rel_forms != forms):
+            continue
+        for prop, canon in _REGISTER_IDS:
+            value = canon(rel.get(prop))
+            if value:
+                seen[prop].add(value)
+    return any(len(values) > 1 for values in seen.values())
+
+
+def ambiguous_name(a: dict, b: dict, relatives: list[dict]) -> str | None:
+    """Why the same name may still not be the same firm, from the pair's
+    relatives (RELATIVES_QUERY); None when nothing says so.
+
+    - "ambiguous_bare_name": one side is a bare name (bare_side) and a
+      registered relative extends it or carries it under another legal
+      form. Shared, 2026-11-23: TED's "pierre fabre" supplying a hospital
+      was asserted the holding PIERRE FABRE SA, one of six Pierre Fabre
+      firms with an LEI.
+    - "homonym_firms": firms with different LEIs or register numbers
+      carry the name. Shared, 2026-11-23: a "C.M.T. SRL" supplying a
+      Lombard utility was asserted the "C.M.T. SRL" of Latina, one of
+      seven with an LEI.
+
+    Only relatives carrying a hard identifier are evidence: tender notices
+    write one firm many ways ("MAN Truck & Bus Deutschland GmbH - Verkauf
+    Rostock", "AXA FRANCE IARD représenté par …"), and what a notice
+    writes after the legal form is dropped (_name_part)."""
+    registered = [r for r in relatives if _has_hard_identifier(r)]
+    bare = bare_side(a, b)
+    if bare is not None and _brand_family(bare, b if bare is a else a, registered):
+        return "ambiguous_bare_name"
+    if _homonym_firms(a, b, registered):
+        return "homonym_firms"
+    return None
+
+
+async def read_relatives(session, rows: list[dict]) -> dict[str, list[dict]]:
+    """{row key: relatives} for rows of key, prefix (relatives_prefix) and
+    country. A row the store did not answer is absent."""
+    result = await session.run(RELATIVES_QUERY, rows=rows)
+    out: dict[str, list[dict]] = {}
+    async for rec in result:
+        if rec.get("key") is not None:
+            out[rec["key"]] = list(rec.get("relatives") or [])
+    return out
+
+
+async def _mark_ambiguous_names(driver, entity: Entity, candidates: list[Candidate]) -> None:
+    """Set context["ambiguous_name"] (ambiguous_name's verdict) on each
+    candidate with the entity's very name. Fails closed: a pair whose
+    relatives could not be read is "relatives_unread", and is proposed."""
+    pending = [c for c in candidates if same_company_name(entity.properties, c.entity.properties)]
+    if not pending:
+        return
+    rows = [{"key": c.entity.id, "prefix": relatives_prefix(entity.properties, c.entity.properties),
+             "country": entity.properties.get("country")} for c in pending]
+    try:
+        async with driver.session() as session:
+            relatives = await read_relatives(session, rows)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("fuzzy_name: reading a name's relatives failed: {}", exc)
+        relatives = {}
+    for c in pending:
+        rel = relatives.get(c.entity.id)
+        c.context["ambiguous_name"] = ("relatives_unread" if rel is None else
+                                       ambiguous_name(entity.properties, c.entity.properties, rel))
+
+
+def review_cap(a: dict, b: dict, sim: float, *,
+               ambiguity: str | None = None) -> tuple[float, dict]:
+    """The confidence a pair the guards let through is emitted at, and why.
+
+    The engine asserts a flag at or above auto_merge_threshold, so this is
+    where a pair is routed to an assertion or to review:
+    - names that are not the same name (same_company_name) are capped at
+      NAMES_DIFFER_CONFIDENCE, whatever they score;
+    - the same name resting on one uncorroborated token is capped at
+      SINGLE_TOKEN_CONFIDENCE (_rests_on_one_token);
+    - the same name that more than one firm may carry (`ambiguity`, from
+      ambiguous_name) is capped at NAMES_DIFFER_CONFIDENCE;
+    - the same name otherwise is asserted: emitted at no less than
+      auto_merge_threshold, since what the score approximates is already
+      settled ("J. Chodacki, A.Misztal Medica Sp.j." and "J.CHODACKI,
+      A.MISZTAL "MEDICA" SPÓŁKA JAWNA" score 0.93).
+    A cap is a ceiling, never a floor: a pair scoring below it keeps its
+    own score."""
+    details: dict = {"jw_similarity": sim}
+    if not same_company_name(a, b):
+        details["names_differ"] = True
+        return min(sim, NAMES_DIFFER_CONFIDENCE), details
+    norm = _normalise(a.get("name") or "")
+    if _rests_on_one_token(norm, a, b):
+        details["single_token_match"] = True
+        details["uncorroborated_token"] = norm
+        return min(sim, SINGLE_TOKEN_CONFIDENCE), details
+    if ambiguity:
+        details["ambiguous_name"] = ambiguity
+        return min(sim, NAMES_DIFFER_CONFIDENCE), details
+    return max(sim, FuzzyNameSameCountry.auto_merge_threshold), details
+
+
+def demotion_reason(a: dict, b: dict, *, ambiguity: str | None = None) -> str | None:
+    """Why fuzzy_name_same_country, as it stands, would not assert the
+    pair of nodes `a` and `b` (property dicts), or None when it would.
+
+    The rule's own gates in its own order -- country, distinctive length,
+    numbers, identifiers, then review_cap -- so demote_fuzzy_names and the
+    rule cannot disagree about an assertion. A pair that is not the same
+    name is "names_differ" whatever it scores: the rule proposes it at
+    best. `ambiguity` is ambiguous_name's verdict on the pair's
+    relatives; the caller reads them.
+    """
+    name_a, name_b = a.get("name") or "", b.get("name") or ""
+    norm_a, norm_b = _normalise(name_a), _normalise(name_b)
+    gates = (
+        ("country_differs", a.get("country") != b.get("country")),
+        ("too_short", min(len(norm_a), len(norm_b)) < settings.fuzzy_min_distinctive_chars),
+        ("numbers_differ", not _numbers_agree(name_a, name_b)),
+        ("identifier_conflict", find_conflict(
+            Entity("Company", "a", a), Candidate(Entity("Company", "b", b), {})) is not None),
+    )
+    for reason, failed in gates:
+        if failed:
+            return reason
+    sim = JaroWinkler.normalized_similarity(norm_a, norm_b)
+    confidence, details = review_cap(a, b, sim, ambiguity=ambiguity)
+    if confidence >= FuzzyNameSameCountry.auto_merge_threshold:
+        return None
+    if details.get("names_differ"):
+        return "names_differ"
+    return details.get("ambiguous_name") or "single_token"

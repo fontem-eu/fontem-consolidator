@@ -123,6 +123,94 @@ def canon_registration_number(raw: str | None) -> str | None:
     return s if len(s) >= 3 else None
 
 
+# ── A VAT number that IS a register number ────────────────────────────
+
+#: Countries whose VAT number is, by an official source, the company's
+#: register number with the country prefix in front. In these a VAT on one
+#: record and a register number on another can be compared, and two that
+#: disagree are two companies: prod's fuzzy rule asserted "MOOZ!, SIA"
+#: (register 50003578531) and "SIA "MOOZ!"" (VAT LV40003272411) one firm
+#: on 2026-11-23 because nothing compared the two.
+#:
+#: Each entry: (the VAT's national part when it is a legal person's
+#: register number, how the register number reads in the register).
+#: Both are compared after the transformation the source states.
+#:
+#: - LV: LV + the 11-digit registration number (VID, "Reģistrācijas numurs
+#:   vai personas kods ar prefiksu LV"). Register numbers start with 4 or
+#:   5, VID's own numbers for bodies outside the register with 9; a
+#:   natural person's personal code starts with 0-3 and is not a register
+#:   number.
+#: - BE: BE + the 10-digit enterprise number (KBO/BCE), dots dropped; the
+#:   finance ministry activates the enterprise number as the VAT number.
+#: - FI: FI + the Business ID without its hyphen (vero.fi).
+#: - SE: SE + the 10-digit organisationsnummer + "01" (Skatteverket).
+#: - FR: FR + a 2-character key + the 9-digit SIREN (BOFiP); a SIRET is
+#:   the SIREN plus the 5-digit establishment number.
+#: - CZ: CZ + the 8-digit IČO for a legal person (Act 280/2009 §130); 9-10
+#:   digits are a natural person's birth number.
+#: - PT: the commercial-register number is the 9-digit NIPC (Registo
+#:   Comercial art. 8(1)(a)); legal persons' NIPCs start with 5-9.
+#:
+#: Left out on purpose: DK (a VAT may be a group's or an SE number, so a
+#: mismatch proves nothing), RO / HR / BG / IT (the VAT matches a number
+#: the register also holds -- CUI, OIB, EIK, codice fiscale -- but not the
+#: register's own number, or not always), and every country whose VAT
+#: number is issued separately (EE, LT, NL, DE, AT, PL, SK, SI, HU, EL,
+#: ES, LU, IE, MT, CY). A VAT group's number legitimately differs from a
+#: member's register number; that costs a proposal, never a false merge.
+_LV_REGISTER = re.compile(r"^([4-9]\d{10})$")
+_BE_ENTERPRISE = re.compile(r"^([01]\d{9})$")
+_EIGHT_DIGITS = re.compile(r"^(\d{8})$")  # FI Business ID, CZ IČO
+_PT_NIPC = re.compile(r"^([5-9]\d{8})$")
+_VAT_REGISTER_PART: dict[str, re.Pattern] = {
+    "LV": _LV_REGISTER,
+    "BE": _BE_ENTERPRISE,
+    "FI": _EIGHT_DIGITS,
+    "SE": re.compile(r"^(\d{10})01$"),
+    "FR": re.compile(r"^[A-Z0-9]{2}(\d{9})$"),
+    "CZ": _EIGHT_DIGITS,
+    "PT": _PT_NIPC,
+}
+_REGISTER_NUMBER: dict[str, re.Pattern] = {
+    "LV": _LV_REGISTER,
+    "BE": _BE_ENTERPRISE,
+    "FI": _EIGHT_DIGITS,
+    "SE": re.compile(r"^(\d{10})$"),
+    # A SIREN, or a SIRET whose first 9 digits are one.
+    "FR": re.compile(r"^(\d{9})(?:\d{5})?$"),
+    "CZ": _EIGHT_DIGITS,
+    "PT": _PT_NIPC,
+}
+
+
+def register_number_in_vat(raw_vat: str | None) -> tuple[str, str] | None:
+    """(VAT prefix, register number) when a well-formed VAT is, by a
+    documented rule, a legal person's register number; None for every
+    other country, a natural person's VAT, or a malformed one."""
+    parts = split_vat(raw_vat)
+    if parts is None:
+        return None
+    prefix, national = parts
+    rx = _VAT_REGISTER_PART.get(prefix)
+    match = rx.match(national) if rx else None
+    return (prefix, match.group(1)) if match else None
+
+
+def register_number_as_in_vat(prefix: str, raw: str | None) -> str | None:
+    """A registered_as value read as the register number a `prefix` VAT
+    embeds: hyphens, dots and spaces dropped, a Belgian 9-digit form
+    padded to 10. None when it does not have that register's shape."""
+    rx = _REGISTER_NUMBER.get(prefix)
+    if rx is None or not raw:
+        return None
+    s = re.sub(r"[^A-Za-z0-9]", "", str(raw)).upper()
+    if prefix == "BE" and len(s) == 9 and s.isdigit():
+        s = "0" + s
+    match = rx.match(s)
+    return match.group(1) if match else None
+
+
 def looks_like_ted_notice(raw: str | None) -> bool:
     """True when the value has the TED publication-notice shape (`1234-5-6-1`)."""
     return bool(raw and _TED_NOTICE_RE.match(raw.strip()))

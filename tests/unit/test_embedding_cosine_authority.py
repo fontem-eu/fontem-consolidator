@@ -330,3 +330,11 @@ async def test_a_vector_of_another_dimension_is_not_compared(monkeypatch):
                    name_embedding_encoder="mistral-embed@api-mistral-embed-2312",
                    name_embedding_dim=1024)
     assert await EmbeddingCosineSameAuthority().applies(e) is False
+
+
+async def test_a_cosine_never_asserts():
+    """Owner's bar, 2026-11-23: all four pairs the old 0.98 tier asserted on
+    shared were two bodies (the Czech and the Slovenian defence ministries,
+    "Staatliches Bauamt München 1" and "... 2"). Proposals only."""
+    assert EmbeddingCosineSameAuthority.auto_merge_threshold is None
+    assert EmbeddingCosineSameAuthority.force_auto_merge is False

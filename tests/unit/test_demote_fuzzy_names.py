@@ -1,0 +1,151 @@
+"""demote_fuzzy_names: fuzzy assertions the fixed rule would only propose
+go back to review.
+
+What this pins: the scan keeps what the rule still asserts, what two
+identifiers tie together and what a person decided, and demotes the rest
+with the reason and a proposal below the auto-merge line; a bare name's
+relatives are read once per page; a run goes through demotion.demote with
+Company on both ends.
+"""
+# pylint: disable=protected-access,attribute-defined-outside-init
+import asyncio
+import io
+from unittest.mock import AsyncMock, patch
+
+from src.consolidator import demote_fuzzy_names as dm
+from src.consolidator import demotion
+from src.consolidator.rules.company.fuzzy import FuzzyNameSameCountry
+
+AUTO = FuzzyNameSameCountry.auto_merge_threshold
+
+
+class _Result:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __aiter__(self):
+        self._it = iter(self._rows)
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._it)
+        except StopIteration as exc:
+            raise StopAsyncIteration from exc
+
+    async def single(self):
+        return self._rows[0] if self._rows else None
+
+
+def _edge(a_id, a, b_id, b, reviewer=None):
+    return {"a_id": a_id, "b_id": b_id, "a": {"country": "LVA", **a},
+            "b": {"country": "LVA", **b}, "confidence": 0.98, "reviewer": reviewer}
+
+
+EDGES = [
+    _edge("a1", {"name": 'SIA "Dzintaru koncertzāle"', "registered_as": "40003378932"},
+          "b1", {"name": 'Sabiedrība ar ierobežotu atbildību "Dzintaru koncertzāle"'}),
+    _edge("a2", {"name": 'SIA "M Holding"', "vat": "LV40203392939"},
+          "b2", {"name": "SIA MF HOLDING", "registered_as": "40203287299"}),
+    _edge("a3", {"name": "SIA “Sladus gaļas kombināts”"},
+          "b3", {"name": 'SIA "SALDUS GAĻAS KOMBINĀTS"', "registered_as": "48503005555"}),
+    _edge("a4", {"name": "SIA GP Projects", "vat": "LV40103481785"},
+          "b4", {"name": "SIA GPT Projects", "registered_as": "40103481785"}),
+    _edge("a5", {"name": "SIA GP Projekts"}, "b5", {"name": "SIA GPT Projects"},
+          reviewer="anna"),
+    # the same edge read from its other end
+    _edge("b1", {"name": 'Sabiedrība ar ierobežotu atbildību "Dzintaru koncertzāle"'},
+          "a1", {"name": 'SIA "Dzintaru koncertzāle"', "registered_as": "40003378932"}),
+]
+
+
+class _Session:
+    def __init__(self, relatives=None):
+        self.relatives, self.calls = relatives or {}, []
+
+    async def run(self, query, **params):
+        self.calls.append(query)
+        rows = [{"key": r["key"], "relatives": self.relatives.get(r["key"], [])}
+                for r in params.get("rows", [])]
+        return _Result(rows)
+
+
+def _scan(edges, session=None):
+    scan = dm.Scan()
+    asyncio.run(dm.classify_page(session or _Session(), edges, scan))
+    return scan
+
+
+def test_the_scan_keeps_what_the_rule_asserts_ties_or_a_person_decided():
+    scan = _scan(EDGES)
+    assert len(scan.seen) == 5
+    assert dict(scan.kept_why) == {"asserted": 1, "shared_vat_registered_as": 1, "reviewed": 1}
+    assert {p["source_id"]: p["reason"] for p in scan.demote} == {
+        "a2": "identifier_conflict", "a3": "names_differ"}
+
+
+def test_a_demoted_pair_is_proposed_below_the_auto_merge_line():
+    scan = _scan(EDGES)
+    by = {p["source_id"]: p for p in scan.demote}
+    assert all(p["confidence"] < AUTO for p in scan.demote)
+    conflict = by["a2"]["details"]
+    assert conflict["conflict"] is True
+    assert conflict["conflicting_property"] == "vat_registered_as"
+    assert (conflict["left"], conflict["right"]) == ("40203392939", "40203287299")
+    assert by["a3"]["details"]["demotion_reason"] == "names_differ"
+
+
+def test_bare_names_have_their_relatives_read_once_per_page():
+    bare = _edge("p1", {"name": "pierre fabre", "country": "FRA"},
+                 "p2", {"name": "PIERRE FABRE SA", "country": "FRA"})
+    bare["a"]["country"] = bare["b"]["country"] = "FRA"
+    session = _Session({"p1|p2": [{"name": "Pierre Fabre Médicament", "lei": "969500ZZ"}]})
+    scan = _scan([bare, EDGES[0]], session)
+    assert len(session.calls) == 1
+    assert [p["reason"] for p in scan.demote] == ["ambiguous_bare_name"]
+
+
+def test_a_run_demotes_through_demotion_with_company_on_both_ends():
+    scan = _scan(EDGES)
+    spec_seen = {}
+
+    async def _demote(_driver, _database, spec, pairs, *, batch):
+        spec_seen.update(spec=spec, pairs=pairs, batch=batch)
+        return len(pairs), True
+
+    class _Opts:
+        dry_run, batch, page, kept_sample = False, 50, 10, 5
+
+    async def _scan_graph(*_a, **_k):
+        return scan
+
+    with patch.object(dm, "scan_graph", _scan_graph), \
+         patch.object(dm.demotion, "demote", _demote), \
+         patch("src.consolidator.neo4j.client.get_driver", AsyncMock()), \
+         patch("src.consolidator.neo4j.client.close_driver", AsyncMock()):
+        out = io.StringIO()
+        assert asyncio.run(dm.run(_Opts(), out)) is True
+    spec = spec_seen["spec"]
+    assert (spec.source_label, spec.target_label, spec.rule) == (
+        "Company", "Company", "fuzzy_name_same_country")
+    assert [p["source_id"] for p in spec_seen["pairs"]] == ["a2", "a3"]
+    assert '"demoted": 2' in out.getvalue()
+
+
+def test_retract_rows_name_both_companies():
+    rows = demotion.retract_rows(dm.SPEC, [{"source_id": "a2", "target_id": "b2"}])
+    assert rows[0]["a_iri"].endswith("/Company/a2")
+    assert rows[0]["b_iri"].endswith("/Company/b2")
+    assert rows[0]["reviewer"] == dm.REVIEWER
+    assert rows[0]["retracted_method"] == "fuzzy_name_same_country"
+
+
+def test_kept_pairs_are_counted_and_sampled_not_listed():
+    """Prod keeps ~1M; the report holds a fixed-size uniform sample."""
+    scan = dm.Scan(sample_size=10)
+    for i in range(1000):
+        scan.keep({"source_id": f"s{i}", "target_id": f"t{i}"}, "asserted")
+    assert scan.kept == 1000
+    assert len(scan.kept_sample) == 10
+    assert len({p["source_id"] for p in scan.kept_sample}) == 10
+    assert any(int(p["source_id"][1:]) >= 10 for p in scan.kept_sample)

@@ -23,10 +23,8 @@ Safety invariants:
   the index this rule would run a full 61k × <dim> dot product per entity.
 
 Calibration note:
-The auto_merge_threshold below (0.98) was calibrated on a 500-authority
-LaBSE canary. Different encoders have different cosine distributions;
-if enrichment starts producing embeddings under a new encoder_id you
-should re-canary before trusting the auto_merge tier on those pairs.
+The rule proposes only; see auto_merge_threshold below for why the
+0.98 auto-merge tier calibrated on a 500-authority LaBSE canary went.
 """
 from __future__ import annotations
 
@@ -54,13 +52,15 @@ class EmbeddingCosineSameAuthority(Rule):
     # confidence is the actual cosine score, stored on the :SAME_AS edge.
     confidence = 0.87
     action = "flag"
-    # Calibrated on the 500-authority canary at JW=0.45: at cosine ≥
-    # 0.98 the matches are exclusively EU-body cross-country variants
-    # (DG COMM / FPI / INTPA per delegation) — zero false positives
-    # observed. Below 0.98, results trail off into role-only twins
-    # (national libraries, central banks, music academies). Auto-merge
-    # at the top tier; flag the rest for human review.
-    auto_merge_threshold = 0.98
+    # Never asserts (owner's bar, 2026-11-23: "merged stuff has very low
+    # FPR"). It used to auto-merge at cosine >= 0.98, calibrated on a
+    # 500-authority LaBSE canary where that tier was EU-body variants.
+    # On shared all four pairs it asserted were two bodies: the Czech
+    # and the Slovenian defence ministries, the Polish and the Romanian
+    # agriculture ministries, the Croatian and the Slovenian health
+    # ministries, "Staatliches Bauamt München 1" and "... 2". A cosine
+    # says two names mean the same thing, not that they name one body.
+    auto_merge_threshold = None
 
     async def applies(self, entity: Entity) -> bool:
         if not settings.embedding_cosine_enabled:
