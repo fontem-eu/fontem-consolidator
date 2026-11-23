@@ -138,3 +138,14 @@ def test_retract_rows_name_both_companies():
     assert rows[0]["b_iri"].endswith("/Company/b2")
     assert rows[0]["reviewer"] == dm.REVIEWER
     assert rows[0]["retracted_method"] == "fuzzy_name_same_country"
+
+
+def test_kept_pairs_are_counted_and_sampled_not_listed():
+    """Prod keeps ~1M; the report holds a fixed-size uniform sample."""
+    scan = dm.Scan(sample_size=10)
+    for i in range(1000):
+        scan.keep({"source_id": f"s{i}", "target_id": f"t{i}"}, "asserted")
+    assert scan.kept == 1000
+    assert len(scan.kept_sample) == 10
+    assert len({p["source_id"] for p in scan.kept_sample}) == 10
+    assert any(int(p["source_id"][1:]) >= 10 for p in scan.kept_sample)

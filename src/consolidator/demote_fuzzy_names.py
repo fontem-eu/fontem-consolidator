@@ -94,12 +94,29 @@ RETURN a.gmr_id AS a_id, b.gmr_id AS b_id, a {{{_PROPS}}} AS a, b {{{_PROPS}}} A
 
 @dataclass
 class Scan:
-    """What a scan found: pairs to demote, pairs kept and why."""
+    """What a scan found: pairs to demote, why pairs were kept, and a
+    uniform random sample of the kept (prod keeps ~1M; listing them all
+    would not fit a workstation)."""
 
     demote: list[dict] = field(default_factory=list)
-    kept: list[dict] = field(default_factory=list)
     kept_why: Counter = field(default_factory=Counter)
+    kept_sample: list[dict] = field(default_factory=list)
+    sample_size: int = 500
     seen: set = field(default_factory=set)
+    rng: random.Random = field(default_factory=lambda: random.Random(765))
+
+    def keep(self, pair: dict, why: str) -> None:
+        """Count a kept pair; reservoir-sample it."""
+        self.kept_why[why] += 1
+        n = sum(self.kept_why.values())
+        if len(self.kept_sample) < self.sample_size:
+            self.kept_sample.append({**pair, "kept": why})
+        elif (slot := self.rng.randrange(n)) < self.sample_size:
+            self.kept_sample[slot] = {**pair, "kept": why}
+
+    @property
+    def kept(self) -> int:
+        return sum(self.kept_why.values())
 
 
 def _tied(a: dict, b: dict) -> str | None:
@@ -155,8 +172,7 @@ def classify(row: dict, scan: Scan, relatives: list[dict] | None = None) -> None
     if kept is None and row.get("reviewer"):
         kept = "reviewed"
     if kept:
-        scan.kept_why[kept] += 1
-        scan.kept.append({**pair, "kept": kept})
+        scan.keep(pair, kept)
         return
     confidence, details = proposal(a, b, reason)
     scan.demote.append({**pair, "reason": reason, "confidence": confidence, "details": details})
@@ -179,11 +195,12 @@ async def classify_page(session, rows: list[dict], scan: Scan) -> None:
         classify(row, scan, relatives.get(f"{row['a_id']}|{row['b_id']}"))
 
 
-async def scan_graph(driver, database: str, page: int = 10_000) -> Scan:
+async def scan_graph(driver, database: str, page: int = 10_000,
+                     kept_sample: int = 500) -> Scan:
     """Read every standing assertion of the rule, page by page. Each page's
     rows are read in full before the next query: one open result per
     session."""
-    out = Scan()
+    out = Scan(sample_size=kept_sample)
     async with driver.session(database=database) as session:
         async for after, upto in _pages(session, page):
             result = await session.run(_SCAN, rule=RULE, after=after, upto=upto)
@@ -192,10 +209,9 @@ async def scan_graph(driver, database: str, page: int = 10_000) -> Scan:
     return out
 
 
-def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool], kept_sample: int) -> dict:
+def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool]) -> dict:
     """Counts, every pair to demote, and a random sample of the kept."""
     demoted, complete = outcome
-    sample = random.Random(765).sample(scan.kept, min(kept_sample, len(scan.kept)))
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dry_run": dry_run,
@@ -208,7 +224,7 @@ def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool], kept_sample:
         },
         "complete": complete,
         "demote": scan.demote,
-        "kept_sample": sample,
+        "kept_sample": scan.kept_sample,
     }
 
 
@@ -217,14 +233,14 @@ async def run(opts: argparse.Namespace, out: TextIO) -> bool:
     from src.consolidator.neo4j.client import close_driver, get_driver  # pylint: disable=import-outside-toplevel
     driver = await get_driver()
     try:
-        scan = await scan_graph(driver, settings.neo4j_database, opts.page)
+        scan = await scan_graph(driver, settings.neo4j_database, opts.page, opts.kept_sample)
         logger.info("{mode}: {n} assertions by {rule}; {k} kept, {d} to demote",
                     mode="DRY RUN" if opts.dry_run else "scan", n=len(scan.seen), rule=RULE,
-                    k=len(scan.kept), d=len(scan.demote))
+                    k=scan.kept, d=len(scan.demote))
         outcome = (0, True) if opts.dry_run else await demotion.demote(
             driver, settings.neo4j_database, SPEC, scan.demote, batch=opts.batch)
-        json.dump(report(scan, dry_run=opts.dry_run, outcome=outcome,
-                         kept_sample=opts.kept_sample), out, indent=1, ensure_ascii=False)
+        json.dump(report(scan, dry_run=opts.dry_run, outcome=outcome),
+                  out, indent=1, ensure_ascii=False)
         out.write("\n")
         return outcome[1]
     finally:
