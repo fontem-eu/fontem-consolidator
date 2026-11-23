@@ -5,7 +5,8 @@ holds the manifest that names them by sha256, so a model in the repo points
 at exactly the data that trained it and anyone with bucket access can check.
 
 usage: MINIO_ENDPOINT=127.0.0.1:19000 MINIO_ACCESS_KEY=... MINIO_SECRET_KEY=... \\
-       python -m ml.publish VERSION MANIFEST.json MODEL.json DATASET.jsonl.gz [...]
+       python -m ml.publish VERSION MANIFEST.json MODEL.json|- DATASET.jsonl.gz [...]
+MODEL "-" publishes datasets only (experiment data with no model release).
 """
 
 import gzip
@@ -27,6 +28,10 @@ SOURCES = {
     "graph": "fontem-shared Neo4j (TED suppliers, GLEIF records); labels = canonical VAT / LEI",
     "graph-split": "fontem-shared Neo4j TED suppliers with >= 4 contracts, contracts split in "
                    "two and one name varied; synthetic positives, training only",
+    "base-pt-same-name": "BASE bulk files 2020-2026; one folded name on both sides, each "
+                         "company's contracts split in two; labels = same NIF",
+    "graph-same-name": "fontem-shared Neo4j, identical name_clean + country; labels = canonical "
+                       "VAT / LEI, plus synthetic split positives",
 }
 
 
@@ -55,8 +60,9 @@ def main() -> None:
     if not client.bucket_exists(BUCKET):
         client.make_bucket(BUCKET)
     client.set_bucket_versioning(BUCKET, VersioningConfig(ENABLED))
-    files = [describe(p) for p in [model_path, *datasets]]
-    for path, entry in zip([model_path, *datasets], files):
+    paths = ([] if str(model_path) == "-" else [model_path]) + datasets
+    files = [describe(p) for p in paths]
+    for path, entry in zip(paths, files):
         key = f"{PREFIX}/v{version}/{path.name}"
         client.fput_object(BUCKET, key, str(path), metadata={"sha256": entry["sha256"]})
         entry["object"] = f"s3://{BUCKET}/{key}"

@@ -120,3 +120,11 @@ The graph builders only read (`READ_ACCESS` sessions).
 `CONSOLIDATOR_ML_MATCH_ENABLED` (chart value `mlMatchEnabled`) defaults to
 off, because prod renders this chart from main. fontem-shared turns it on.
 Prod stays off until the owner approves it.
+
+## Experiments
+
+`ml/experiments/README.md` records the 2026-11-23 studies: trees against the
+rules engine on the same labelled pairs, the same-country-same-name question
+(general model with a fair share of such pairs vs a specialist; what a name
+borne by one registered company settles), and a rule-by-rule redundancy
+verdict.
