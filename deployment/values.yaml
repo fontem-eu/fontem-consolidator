@@ -10,3 +10,5 @@ autoMergeEnabled: "false"
 # Learned company matching (rules/company/ml_match.py). Off by default: prod
 # renders this chart from main, so an environment opts in through its values.
 mlMatchEnabled: false
+# Its same-name counterpart (rules/company/ml_same_name.py), off for the same reason.
+mlSameNameEnabled: false
