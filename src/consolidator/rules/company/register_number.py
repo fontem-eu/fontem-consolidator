@@ -31,7 +31,9 @@ It merges only when nothing says otherwise:
   number: nothing;
 - an annulled LEI record was issued in error: nothing;
 - a strong identifier that disagrees (conflict.find_conflict): a flag;
-- a number several LEIs carry, when this record has none: a flag on each;
+- a number several LEIs carry: a flag on each of its LEI-less pairs, from
+  either side;
+- a joint bid's name (a consortium word, or two legal forms): a flag;
 - two names that share no word (legal forms and generic words aside, a
   GLEIF record's other names included): a flag. A register number is
   forever one person's, so this is most often a rename ("Lattelecom" is
@@ -42,7 +44,7 @@ It merges only when nothing says otherwise:
 from neo4j import AsyncDriver
 
 from src.consolidator import identifiers
-from src.consolidator.ml.features import parse
+from src.consolidator.ml.features import fold, parse
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 from src.consolidator.rules.conflict import (
     conflict_decision,
@@ -105,20 +107,55 @@ def basis(a: dict, b: dict) -> str | None:
     return None
 
 
-def _words(props: dict) -> set[str]:
+#: Words that make a name a joint bid: a consortium answers to its
+#: members' numbers, and a buyer who types one member's VAT for it does not
+#: make the consortium that member. TED's "PS "Vanpro un Nordserviss"
+#: biedrs SIA "Nordserviss"" carried SIA Vanpro's VAT (shared, 2026-11-23).
+_CONSORTIUM_WORDS = frozenset("""
+consortium konsortium konsorcijs konsorciumas konsorcjum konsorcium konsorcio
+consorzio consorcio consorci groupement arge ute sdruzeni zdruzenie
+biedrs biedri lideris partneris pilnsabiedriba personalsabiedriba
+""".split())
+
+#: Legal forms counted in one name: two joined by a conjunction make it two
+#: firms (`SIA X un SIA Y`); two alone are one firm's ("SIA "Skonto Plan Ltd"").
+_FORM_WORDS = frozenset("sia as uab ab oy gmbh sro spzoo srl bv nv ltd".split())
+_CONJUNCTIONS = frozenset("un and und et ir ja och og en y e i a".split())
+
+
+def _names(props: dict) -> list[str]:
     aliases = props.get("aliases") or []
     if isinstance(aliases, str):
         aliases = [aliases]
+    return [n for n in (props.get("name"), *aliases) if n]
+
+
+def _words(props: dict) -> set[str]:
+    """Distinctive words, and each name's core run together ("4 a" ->
+    "4a"), so a name made only of short or generic words still compares."""
     words: set[str] = set()
-    for name in (props.get("name"), *aliases):
-        if name:
-            words |= {w for w in parse(name)[1] if len(w) >= 3 and w not in _GENERIC_WORDS}
+    for name in _names(props):
+        core = parse(name)[1]
+        words |= {w for w in core if len(w) >= 3 and w not in _GENERIC_WORDS}
+        if core:
+            words.add("".join(core))
     return words
 
 
 def names_share_a_word(a: dict, b: dict) -> bool:
     """The two companies' names (and other names) share a distinctive word."""
     return bool(_words(a) & _words(b))
+
+
+def looks_like_consortium(props: dict) -> bool:
+    """A joint bid's name: a consortium word, a Latvian partnership (PS),
+    or two legal forms joined by a conjunction."""
+    name = props.get("name") or ""
+    tokens = fold(name).split()
+    return (bool(_CONSORTIUM_WORDS.intersection(tokens))
+            or (tokens[:1] == ["ps"] and len(tokens) > 2)
+            or (sum(t in _FORM_WORDS for t in tokens) >= 2
+                and bool(_CONJUNCTIONS.intersection(tokens))))
 
 
 def _excluded(props: dict) -> str | None:
@@ -147,8 +184,13 @@ def _verdict(a: dict, b: dict, why: str | None, leis: int) -> tuple[str, dict]:
     skipped = _left_alone(a, b)
     if skipped:
         return "noop", {"skipped": skipped}
-    if not identifiers.canon_lei(a.get("lei")) and leis > 1:
+    if leis > 1:
+        # From either side: the LEI record that meets a register company
+        # must not merge it when another LEI carries the number too, or the
+        # register company joins two LEIs into one cluster.
         return "flag", {"ambiguous": "number_on_several_leis"}
+    if looks_like_consortium(a) or looks_like_consortium(b):
+        return "flag", {"consortium": True}
     if not names_share_a_word(a, b):
         return "flag", {"names_differ": True}
     return "merge", {}
