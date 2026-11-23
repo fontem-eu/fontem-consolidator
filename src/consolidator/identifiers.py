@@ -265,19 +265,19 @@ def national_register_number(iso3: str | None, raw: str | None) -> str | None:
     return match.group(1) if match else None
 
 
-def _display_forms(iso3: str, number: str) -> tuple[str, ...]:
+def _display_forms(iso3: str, number: str) -> list[str]:
     """How registers print a nationwide number: Finland's Business ID with
     its hyphen, Sweden's organisationsnummer with one, Belgium's enterprise
     number dotted or without its leading 0, France's SIREN in threes."""
     if iso3 == "FIN":
-        return (f"{number[:7]}-{number[7:]}",)
+        return [f"{number[:7]}-{number[7:]}"]
     if iso3 == "SWE":
-        return (f"{number[:6]}-{number[6:]}",)
+        return [f"{number[:6]}-{number[6:]}"]
     if iso3 == "BEL":
-        return (f"{number[:4]}.{number[4:7]}.{number[7:]}", number[1:])
+        return [f"{number[:4]}.{number[4:7]}.{number[7:]}", number[1:]]
     if iso3 == "FRA":
-        return (f"{number[:3]} {number[3:6]} {number[6:]}",)
-    return ()
+        return [f"{number[:3]} {number[3:6]} {number[6:]}"]
+    return []
 
 
 def registered_as_forms(raw: str | None, iso3: str | None = None) -> list[str]:
