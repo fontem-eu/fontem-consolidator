@@ -127,7 +127,15 @@ async def demote(  # pylint: disable=too-many-arguments
                 logger.error("demote: the sink did not apply the batch within {t}s; stopping "
                              "(re-run once it has: lifted blocks are idempotent)", t=timeout_s)
                 return done, False
-            await session.run(spec.unblock_query(), pairs=_keys(chunk), reviewer=spec.reviewer)
+            # Consumed before proposing: an auto-commit query is only
+            # done once its result is, and the proposals run in other
+            # sessions. Unconsumed, they raced the delete, met the block
+            # still standing and wrote nothing -- 1,832 of 20,299 fuzzy
+            # and 48 of 4,332 Company<->Authority demotions on shared
+            # (2026-11-23) were left with neither assertion nor proposal.
+            result = await session.run(
+                spec.unblock_query(), pairs=_keys(chunk), reviewer=spec.reviewer)
+            await result.consume()
             await _repropose(driver, database, spec, chunk)
             done += len(chunk)
             logger.info("demote: {d}/{t} pairs back in review", d=done, t=len(pairs))
