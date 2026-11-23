@@ -211,6 +211,120 @@ def register_number_as_in_vat(prefix: str, raw: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+# ── A register number that names one legal person nationwide ──────────
+
+#: Countries whose company register number is ONE numbering space for
+#: every legal person: whichever register or court issued it, a number
+#: names one legal person, so two records with the same number in the
+#: same country are that person (rules/company/register_number.py). Each
+#: pattern is the number's own shape after normalise_id; a value without
+#: it is some other identifier (a tax or statistical number) and is not
+#: matched. Sources (gitops#782):
+#:
+#: - LVA, BEL, FIN, SWE, PRT: as in _REGISTER_NUMBER above.
+#: - FRA: the 9-digit SIREN (INSEE's one directory of legal units).
+#: - CZE: the 8-digit IČO, assigned once per person by the basic registers
+#:   (Act 111/2009); SVK: the 8-digit IČO from the Statistical Office.
+#: - EST: the 8-digit registry code, one space for the e-Business Register
+#:   and the state register of state and local-government bodies.
+#: - POL: the KRS number, zero-padded to 10 digits. GLEIF's Polish sole
+#:   traders (CEIDG) carry their NIP as the "register number", and NIP
+#:   and REGON are spaces of their own: only the KRS shape is matched.
+#:
+#: Left out until measured: DEU and AUT (numbers per court: "HRB 12345"
+#: exists at many), CYP (HE/ΗΕ spellings), DNK, NOR, NLD and the rest;
+#: there two records match only when they also name the same register.
+_NATIONAL_REGISTER_NUMBER: dict[str, re.Pattern] = {
+    "LVA": _LV_REGISTER,
+    "EST": _EIGHT_DIGITS,
+    "CZE": _EIGHT_DIGITS,
+    "SVK": _EIGHT_DIGITS,
+    "POL": re.compile(r"^(0000\d{6})$"),
+    "BEL": _BE_ENTERPRISE,
+    "FIN": _EIGHT_DIGITS,
+    "SWE": re.compile(r"^(\d{10})$"),
+    "FRA": re.compile(r"^(\d{9})$"),
+    "PRT": _PT_NIPC,
+}
+
+#: GLEIF's placeholder registration authorities ("not available", "other
+#: / not listed"): a number under them names no register.
+PLACEHOLDER_REGISTERS = frozenset({"RA888888", "RA999999"})
+
+
+def national_register_number(iso3: str | None, raw: str | None) -> str | None:
+    """`raw` read as `iso3`'s nationwide register number; None when the
+    country has no such numbering space or `raw` does not have its shape."""
+    rx = _NATIONAL_REGISTER_NUMBER.get((iso3 or "").upper())
+    if rx is None or not raw:
+        return None
+    s = normalise_id(raw)
+    if iso3.upper() == "BEL" and len(s) == 9 and s.isdigit():
+        s = "0" + s
+    match = rx.match(s)
+    return match.group(1) if match else None
+
+
+def _display_forms(iso3: str, number: str) -> list[str]:
+    """How registers print a nationwide number: Finland's Business ID with
+    its hyphen, Sweden's organisationsnummer with one, Belgium's enterprise
+    number dotted or without its leading 0, France's SIREN in threes."""
+    if iso3 == "FIN":
+        return [f"{number[:7]}-{number[7:]}"]
+    if iso3 == "SWE":
+        return [f"{number[:6]}-{number[6:]}"]
+    if iso3 == "BEL":
+        return [f"{number[:4]}.{number[4:7]}.{number[7:]}", number[1:]]
+    if iso3 == "FRA":
+        return [f"{number[:3]} {number[3:6]} {number[6:]}"]
+    return []
+
+
+def registered_as_forms(raw: str | None, iso3: str | None = None) -> list[str]:
+    """The spellings a register number is looked up under: as stored, as
+    normalise_id reads it, and, for a country's nationwide number, as its
+    register prints it. The (registered_as, country) index matches exact
+    strings, so any other spelling is simply not found."""
+    forms: list[str] = []
+    candidates = [(raw or "").strip(), normalise_id(raw)]
+    national = national_register_number(iso3, raw)
+    if national is not None:
+        candidates += [national, *_display_forms(iso3.upper(), national)]
+    for form in candidates:
+        if form and form not in forms:
+            forms.append(form)
+    return forms
+
+
+def _fr_vat_key(siren: str) -> str:
+    """The 2-digit key of a French VAT number (BOFiP: (12 + 3 × (SIREN
+    mod 97)) mod 97)."""
+    return f"{(12 + 3 * (int(siren) % 97)) % 97:02d}"
+
+
+def vats_embedding_register(iso3: str | None, number: str | None) -> list[str]:
+    """The VAT number(s) a national register number IS in its country
+    (identifiers._VAT_REGISTER_PART): "LV" + 40003272411, "SE" + orgnr +
+    "01", "FR" + key + SIREN. Empty where the VAT is issued separately."""
+    national = national_register_number(iso3, number)
+    if national is None:
+        return []
+    vats = []
+    for prefix in vat_prefixes(iso3):
+        if prefix not in _VAT_REGISTER_PART:
+            continue
+        if prefix == "SE":
+            body = national + "01"
+        elif prefix == "FR":
+            body = _fr_vat_key(national) + national
+        else:
+            body = national
+        canonical = canon_vat(prefix + body)
+        if canonical is not None and register_number_in_vat(canonical) == (prefix, national):
+            vats.append(canonical)
+    return vats
+
+
 def looks_like_ted_notice(raw: str | None) -> bool:
     """True when the value has the TED publication-notice shape (`1234-5-6-1`)."""
     return bool(raw and _TED_NOTICE_RE.match(raw.strip()))

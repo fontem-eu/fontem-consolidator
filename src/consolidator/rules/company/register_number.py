@@ -1,0 +1,239 @@
+"""Exact register-number match: two Companies one register number names
+(gitops#782, Zucman Z15).
+
+A national register loader (Z1's Latvian register, Z2's PL/EE/CZ/SK/CY)
+mints companies that carry `registered_as`; GLEIF records carry it too,
+with `registered_at` naming the register; TED and VIES carry a VAT that in
+some countries IS the register number. Until this rule, `registered_as`
+only ever blocked a merge (rules/conflict.py) -- nothing linked on it, so
+a register company met its LEI record only through the name rules.
+
+Two lanes find candidates, both through indexes:
+- the same number in the same country ((registered_as, country) index);
+- a VAT that embeds the number, either way (the vat index, or the
+  (registered_as, country) index for the number a VAT embeds).
+
+A pair is the same legal person when, in its country:
+- `national_number`: the country's register number is one numbering space
+  for every legal person (identifiers.national_register_number: LV, EE,
+  CZ, SK, PL's KRS, BE, FI, SE, FR's SIREN, PT) and both carry it;
+- `vat_embeds_register`: one's VAT is, by the tax authority's own rule,
+  the other's register number (conflict.vat_register_agrees);
+- `same_register`: anywhere else, both name the same register
+  (`registered_at`, not a GLEIF placeholder) and the same number in it --
+  "HRB 12345" exists at many German courts, so a number alone is not
+  enough there.
+
+It merges only when nothing says otherwise:
+- two different LEIs are two legal entities (GLEIF's sub-funds share an
+  umbrella's number; succession is SuccessorLeiMatch's): nothing;
+- a fund or a branch often carries its umbrella's or head office's
+  number: nothing;
+- an annulled LEI record was issued in error: nothing;
+- a strong identifier that disagrees (conflict.find_conflict): a flag;
+- a number several LEIs carry, when this record has none: a flag on each;
+- two names that share no word (legal forms and generic words aside, a
+  GLEIF record's other names included): a flag. A register number is
+  forever one person's, so this is most often a rename ("Lattelecom" is
+  "Tet" since 2019) -- but TED's VATs are typed in by buyers, and a VAT
+  copied from the wrong supplier looks exactly like a rename. Review it.
+"""
+
+from neo4j import AsyncDriver
+
+from src.consolidator import identifiers
+from src.consolidator.ml.features import parse
+from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
+from src.consolidator.rules.conflict import (
+    conflict_decision,
+    find_conflict,
+    vat_register_agrees,
+)
+
+#: GLEIF entity categories whose register number is often another
+#: entity's: a sub-fund's umbrella, a branch's head office.
+_BORROWED_NUMBER_KINDS = frozenset({"FUND", "BRANCH"})
+
+#: The country a VAT prefix belongs to (only the prefixes whose VAT embeds
+#: a register number reach this, and none of those has an alias).
+_ISO3_BY_VAT_PREFIX = {prefix: iso3 for iso3, prefix in identifiers.ISO3_TO_VAT_PREFIX.items()}
+
+#: A flag's confidence: under the 0.97 line the review queue keeps for
+#: pairs nothing will merge on its own.
+REVIEW_CONFIDENCE = 0.95
+
+#: Words too common in company names to say two names are one firm's.
+_GENERIC_WORDS = frozenset("""
+group grupa grupe grupp holding holdings international services service
+company trading consulting solutions systems management invest investments
+capital partners europe european baltic baltics nordic latvia latvija
+latvijas lietuva eesti estonia polska poland ceska czech slovakia slovensko
+france belgium belgie finland suomi sverige sweden portugal
+""".split())
+
+_BY_NUMBER = """
+MATCH (c:Company)
+WHERE c.registered_as IN $forms AND c.country = $country AND c.gmr_id <> $self_id
+RETURN c
+"""
+
+_BY_VAT = """
+MATCH (c:Company)
+WHERE c.vat IN $vats AND c.gmr_id <> $self_id
+RETURN c
+"""
+
+
+def basis(a: dict, b: dict) -> str | None:
+    """Why the register says `a` and `b` are one legal person, or None."""
+    if vat_register_agrees(a, b):
+        return "vat_embeds_register"
+    country = a.get("country")
+    if not country or country != b.get("country"):
+        return None
+    national = identifiers.national_register_number(country, a.get("registered_as"))
+    if national is not None:
+        if national == identifiers.national_register_number(country, b.get("registered_as")):
+            return "national_number"
+        return None
+    register = a.get("registered_at")
+    if (register and register == b.get("registered_at")
+            and register not in identifiers.PLACEHOLDER_REGISTERS):
+        number = identifiers.canon_registration_number(a.get("registered_as"))
+        if number and number == identifiers.canon_registration_number(b.get("registered_as")):
+            return "same_register"
+    return None
+
+
+def _words(props: dict) -> set[str]:
+    aliases = props.get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    words: set[str] = set()
+    for name in (props.get("name"), *aliases):
+        if name:
+            words |= {w for w in parse(name)[1] if len(w) >= 3 and w not in _GENERIC_WORDS}
+    return words
+
+
+def names_share_a_word(a: dict, b: dict) -> bool:
+    """The two companies' names (and other names) share a distinctive word."""
+    return bool(_words(a) & _words(b))
+
+
+def _excluded(props: dict) -> str | None:
+    if (props.get("entity_kind") or "").upper() in _BORROWED_NUMBER_KINDS:
+        return "fund_or_branch"
+    if (props.get("registration_status") or "").upper() == "ANNULLED":
+        return "annulled_lei"
+    return None
+
+
+def _left_alone(a: dict, b: dict) -> str | None:
+    """Why the pair is no business of this rule's, whatever its numbers."""
+    excluded = _excluded(a) or _excluded(b)
+    if excluded:
+        return excluded
+    lei_a, lei_b = identifiers.canon_lei(a.get("lei")), identifiers.canon_lei(b.get("lei"))
+    if lei_a and lei_b and lei_a != lei_b:
+        return "two_leis"
+    return None
+
+
+def _verdict(a: dict, b: dict, why: str | None, leis: int) -> tuple[str, dict]:
+    """(action, details) for a pair without a conflicting identifier."""
+    if why is None:
+        return "noop", {"skipped": "no_shared_register"}
+    skipped = _left_alone(a, b)
+    if skipped:
+        return "noop", {"skipped": skipped}
+    if not identifiers.canon_lei(a.get("lei")) and leis > 1:
+        return "flag", {"ambiguous": "number_on_several_leis"}
+    if not names_share_a_word(a, b):
+        return "flag", {"names_differ": True}
+    return "merge", {}
+
+
+def _lookups(props: dict) -> list[tuple[str, dict]]:
+    """The index lookups a company's number and VAT call for."""
+    lookups = []
+    country, number = props.get("country"), props.get("registered_as")
+    if number and country:
+        lookups.append((_BY_NUMBER, {"forms": identifiers.registered_as_forms(number, country),
+                                     "country": country}))
+        vats = identifiers.vats_embedding_register(country, number)
+        if vats:
+            lookups.append((_BY_VAT, {"vats": vats}))
+    embedded = identifiers.register_number_in_vat(props.get("vat"))
+    iso3 = _ISO3_BY_VAT_PREFIX.get(embedded[0]) if embedded else None
+    if iso3:
+        lookups.append((_BY_NUMBER, {"forms": identifiers.registered_as_forms(embedded[1], iso3),
+                                     "country": iso3}))
+    return lookups
+
+
+class ExactRegisterNumberMatch(Rule):
+    name = "exact_register_number_match"
+    description = (
+        "Two :Company nodes the same national register number names (the "
+        "country's nationwide number, a VAT that embeds it, or the same "
+        "number in the same register) → merge; funds, branches and two "
+        "LEIs are left alone, a disagreeing identifier is flagged."
+    )
+    entity_types = {"Company"}
+    # Below the identifiers that are issued one per entity (LEI/CIK/VAT,
+    # 1.0), above GLEIF succession (0.98).
+    confidence = 0.99
+    action = "merge"
+
+    async def applies(self, entity: Entity) -> bool:
+        props = entity.properties
+        return bool(props.get("registered_as") and props.get("country")
+                    or identifiers.register_number_in_vat(props.get("vat")))
+
+    async def _run(self, driver: AsyncDriver, query: str, **params) -> list[dict]:
+        async with driver.session() as session:
+            result = await session.run(query, **params)
+            return [dict(record["c"]) async for record in result]
+
+    async def find_candidates(self, entity: Entity) -> list[Candidate]:
+        # Imported lazily so unit tests patching the module-level
+        # `get_driver` see the patched callable.
+        from src.consolidator.neo4j.client import get_driver  # pylint: disable=import-outside-toplevel
+        driver = await get_driver()
+        props = entity.properties
+        found: list[dict] = []
+        for query, params in _lookups(props):
+            found += await self._run(driver, query, self_id=entity.id, **params)
+
+        by_id: dict[str, dict] = {}
+        for node in found:
+            if node.get("gmr_id") and node["gmr_id"] not in by_id and basis(props, node):
+                by_id[node["gmr_id"]] = node
+        leis = {identifiers.canon_lei(n.get("lei"))
+                for n in [props, *by_id.values()] if not _excluded(n)} - {None}
+        return [Candidate(entity=Entity("Company", gid, node),
+                          context={"basis": basis(props, node), "leis": len(leis)})
+                for gid, node in by_id.items()]
+
+    async def resolve(self, entity: Entity, candidate: Candidate) -> Decision:
+        a, b = entity.properties, candidate.entity.properties
+        details = {"basis": candidate.context.get("basis") or basis(a, b),
+                   "registered_as": a.get("registered_as"),
+                   "candidate_registered_as": b.get("registered_as")}
+
+        def decide(action: str, **extra) -> Decision:
+            confidence = {"merge": self.confidence, "flag": REVIEW_CONFIDENCE}.get(action, 0.0)
+            return Decision(
+                rule_name=self.name, action=action, source_id=entity.id,
+                target_id=candidate.entity.id, confidence=confidence,
+                entity_type="Company", details={**details, **extra})
+
+        conflict = find_conflict(entity, candidate)
+        if conflict and details["basis"] is not None and not _left_alone(a, b):
+            return conflict_decision(
+                rule_name=self.name, entity=entity, candidate=candidate,
+                confidence=REVIEW_CONFIDENCE, conflict=conflict,
+                matched_property="registered_as")
+        action, extra = _verdict(a, b, details["basis"], candidate.context.get("leis", 0))
+        return decide(action, **extra)
