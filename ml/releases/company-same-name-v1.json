@@ -1,0 +1,21 @@
+{
+  "name": "company-same-name",
+  "version": "1",
+  "files": [
+    {
+      "file": "company_same_name_v1.json",
+      "sha256": "1f720fdda720bd41ac5965b523b153e9c7e698d48612c94ffdbfba32d64c50f5",
+      "bytes": 535953,
+      "object": "s3://ml-datasets/company-same-name/v1/company_same_name_v1.json"
+    },
+    {
+      "file": "same-name-v1.jsonl.gz",
+      "sha256": "17dc8b6e8d9bd592857d6feb629a2bb6de659e578806723055f7e0e8caf1df40",
+      "bytes": 6304750,
+      "rows": 20820,
+      "source": "fontem-prod Neo4j (read-only, gmr_id prefix pages) + BASE 2020-2026: names that fold to one string; labels = VAT (check digits, > 2 edits apart) / LEI / register number / NIF, plus synthetic split positives; population features from the serving read",
+      "object": "s3://ml-datasets/company-same-name/v1/same-name-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     # Most recent contracts read per company. Must match what the training
     # profiles used (ml/build_*.py MAX_CONTRACTS), or the features drift.
     ml_match_max_contracts: int = 200
+    # Learned same-name matching (rules/company/ml_same_name.py): the pairs
+    # ml_match abstains on, two names that fold to one string. Off unless an
+    # environment turns it on, as above. Empty path = the shipped model.
+    ml_same_name_enabled: bool = False
+    ml_same_name_model_path: str = ""
 
     # Wikidata linking: HAS_WIKI from Company / Authority / Lobbyist to the
     # item they are (gitops docs/roadmap/wikidata-enrichment.md).

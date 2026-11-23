@@ -18,6 +18,7 @@ from src.consolidator.rules.company.exact_identifiers import (
 )
 from src.consolidator.rules.company.fuzzy import FuzzyNameSameCountry
 from src.consolidator.rules.company.ml_match import MlCompanyMatch
+from src.consolidator.rules.company.ml_same_name import MlSameNameMatch
 from src.consolidator.rules.company.name_country import ExactNameCountryMatch
 from src.consolidator.rules.company.successor import SuccessorLeiMatch
 from src.consolidator.rules.gds.node_similarity import (
@@ -49,6 +50,9 @@ def load_all() -> None:
     # Learned matcher (0.96): names + what two companies' contracts share.
     # Off unless settings.ml_match_enabled; see rules/company/ml_match.py.
     register(MlCompanyMatch())
+    # Its counterpart for two names that fold to one string, which
+    # ml_company_match abstains on. Off unless settings.ml_same_name_enabled.
+    register(MlSameNameMatch())
     register(ExactNameCountryMatch())
     register(FuzzyNameSameCountry())
     register(GdsNodeSimilarityCompany())
