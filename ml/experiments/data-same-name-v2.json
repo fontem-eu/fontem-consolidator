@@ -1,0 +1,23 @@
+{
+  "name": "company-match",
+  "version": "same-name-2",
+  "files": [
+    {
+      "file": "base-pt-same-name-v2.jsonl.gz",
+      "sha256": "199fde2a0a457fced74b33deb0f61c2f1f05419119ddeae51a2054139e7fc0b1",
+      "bytes": 1014767,
+      "rows": 4709,
+      "source": "BASE bulk files 2020-2026; one folded name on both sides, each company's contracts split in two; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/vsame-name-2/base-pt-same-name-v2.jsonl.gz"
+    },
+    {
+      "file": "graph-same-name-v2.jsonl.gz",
+      "sha256": "fcc2d6fdec7a0761dadc441cb5a81e1001ddeddc58d3d08462c70ac966df3f24",
+      "bytes": 1920935,
+      "rows": 9019,
+      "source": "fontem-shared Neo4j, identical name_clean + country; labels = canonical VAT / LEI, plus synthetic split positives",
+      "object": "s3://ml-datasets/company-match/vsame-name-2/graph-same-name-v2.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}
