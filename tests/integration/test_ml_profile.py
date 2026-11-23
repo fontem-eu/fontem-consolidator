@@ -43,8 +43,8 @@ CALL (b1, b2, i, k) {
 """
 
 
-@pytest_asyncio.fixture
-async def seeded(driver):
+@pytest_asyncio.fixture(name="seeded")
+async def _seeded(driver):
     async with driver.session() as s:
         await s.run(_SEED)
     return driver
@@ -75,7 +75,8 @@ async def test_profile_keeps_the_most_recent_contracts(seeded):
 
 
 @pytest.mark.asyncio
-async def test_rule_scores_variants_and_skips_the_identical_name(seeded, monkeypatch):
+@pytest.mark.usefixtures("seeded")
+async def test_rule_scores_variants_and_skips_the_identical_name(monkeypatch):
     monkeypatch.setattr(settings, "ml_match_enabled", True)
     rule = MlCompanyMatch()
     entity = Entity("Company", "A", {"gmr_id": "A", "name": "Euroimmun Polska Sp. z o.o.",
