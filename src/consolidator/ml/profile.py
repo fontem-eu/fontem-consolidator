@@ -1,0 +1,145 @@
+"""What the company-match model knows about one company: its name and its contracts.
+
+A Profile is built from two places and must mean the same thing in both:
+
+- training (ml/build_base_pt.py): one spelling of one Portuguese tax number
+  in the BASE contract register, with the contracts filed under it;
+- serving (load_profiles below): one :Company node in Neo4j, with the
+  :Contract nodes AWARDED_TO it.
+
+The context fields, side by side:
+
+  field            BASE (training)                 Neo4j (serving)
+  buyers           buyer tax numbers               buyer Authority.authority_id
+  buyer_contracts  contracts each buyer signed     each buyer's AWARDED degree
+  nuts             buyer NUTS-3 code               Contract.nuts (place of performance)
+  cpv              contract CPV codes              Contract.cpv
+  years            contract signature year         Contract.publication_date year
+  value_median     log10 median contract price     log10 median Contract.value_eur
+
+Counterparty ids never meet across sources: every pair compares two
+profiles from the same source, so a tax number and a UUID never meet.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections import Counter
+from dataclasses import dataclass, field
+
+from neo4j import AsyncDriver
+
+
+@dataclass(frozen=True)
+class Profile:  # pylint: disable=too-many-instance-attributes
+    name: str
+    country: str | None = None
+    buyers: dict[str, int] = field(default_factory=dict)
+    buyer_contracts: dict[str, int] = field(default_factory=dict)
+    nuts: dict[str, int] = field(default_factory=dict)
+    cpv: dict[str, int] = field(default_factory=dict)
+    years: dict[str, int] = field(default_factory=dict)
+    value_median: float | None = None
+    contracts: int = 0
+
+    @property
+    def has_context(self) -> bool:
+        """Does this company have any contracts to compare?"""
+        return self.contracts > 0
+
+    def to_json(self) -> dict:
+        return {
+            "name": self.name, "country": self.country, "buyers": self.buyers,
+            "buyer_contracts": self.buyer_contracts, "nuts": self.nuts, "cpv": self.cpv,
+            "years": self.years, "value_median": self.value_median, "contracts": self.contracts,
+        }
+
+    @classmethod
+    def from_json(cls, data: dict) -> Profile:
+        return cls(
+            name=data["name"], country=data.get("country"),
+            buyers=data.get("buyers") or {}, buyer_contracts=data.get("buyer_contracts") or {},
+            nuts=data.get("nuts") or {}, cpv=data.get("cpv") or {}, years=data.get("years") or {},
+            value_median=data.get("value_median"), contracts=data.get("contracts") or 0,
+        )
+
+    def without_context(self) -> Profile:
+        """The same company as a source without contracts (GLEIF) would show it."""
+        return Profile(name=self.name, country=self.country)
+
+
+def from_contracts(name: str, country: str | None, contracts: list[dict]) -> Profile:
+    """Aggregate contract rows into a Profile.
+
+    Each row: buyer, buyer_contracts, nuts, cpv, year, value. Any may be
+    None; a row with a buyer but nothing else still counts as a contract.
+    """
+    buyers: Counter[str] = Counter()
+    buyer_contracts: dict[str, int] = {}
+    nuts: Counter[str] = Counter()
+    cpv: Counter[str] = Counter()
+    years: Counter[str] = Counter()
+    values: list[float] = []
+    for row in contracts:
+        if row.get("buyer"):
+            buyers[row["buyer"]] += 1
+            if row.get("buyer_contracts"):
+                buyer_contracts[row["buyer"]] = int(row["buyer_contracts"])
+        if row.get("nuts"):
+            nuts[str(row["nuts"])] += 1
+        if row.get("cpv"):
+            cpv[str(row["cpv"])[:8]] += 1
+        if row.get("year"):
+            years[str(row["year"])[:4]] += 1
+        value = row.get("value")
+        if isinstance(value, (int, float)) and value > 0:
+            values.append(math.log10(value))
+    return Profile(
+        name=name, country=country, buyers=dict(buyers), buyer_contracts=buyer_contracts,
+        nuts=dict(nuts), cpv=dict(cpv), years=dict(years),
+        value_median=statistics.median(values) if values else None,
+        contracts=len(contracts),
+    )
+
+
+# The most recent contracts only: a supplier with 30,000 awards would
+# otherwise cost the sweep a 30,000-row read per candidate, and recent
+# contracts describe a company at least as well as old ones.
+_PROFILE_QUERY = """
+UNWIND $ids AS id
+MATCH (c:Company {gmr_id: id})
+CALL (c) {
+  MATCH (c)<-[:AWARDED_TO]-(k:Contract)
+  WITH k ORDER BY k.publication_date DESC LIMIT $max_contracts
+  OPTIONAL MATCH (a:Authority)-[:AWARDED]->(k)
+  WITH k, head(collect(a)) AS a
+  RETURN collect({
+    buyer: a.authority_id,
+    buyer_contracts: CASE WHEN a IS NULL THEN null ELSE COUNT { (a)-[:AWARDED]->() } END,
+    nuts: k.nuts, cpv: k.cpv, year: left(k.publication_date, 4), value: k.value_eur
+  }) AS contracts
+}
+RETURN c.gmr_id AS id, c.name AS name, c.country AS country, contracts
+"""
+
+
+async def load_contract_rows(
+    driver: AsyncDriver, database: str | None, ids: list[str], *, max_contracts: int,
+) -> dict[str, tuple[str, str | None, list[dict]]]:
+    """(name, country, contract rows) per :Company gmr_id, in one read."""
+    if not ids:
+        return {}
+    kwargs = {"database": database} if database else {}
+    async with driver.session(**kwargs) as session:
+        result = await session.run(_PROFILE_QUERY, ids=list(ids), max_contracts=max_contracts)
+        rows = [record async for record in result]
+    return {row["id"]: (row["name"] or "", row["country"], list(row["contracts"])) for row in rows}
+
+
+async def load_profiles(
+    driver: AsyncDriver, database: str | None, ids: list[str], *, max_contracts: int,
+) -> dict[str, Profile]:
+    """Profiles for :Company nodes by gmr_id, in one read. Unknown ids are absent."""
+    loaded = await load_contract_rows(driver, database, ids, max_contracts=max_contracts)
+    return {i: from_contracts(name, country, rows) for i, (name, country, rows) in loaded.items()}

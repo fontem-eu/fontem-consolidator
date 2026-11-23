@@ -1,0 +1,6 @@
+# Training and release tooling for ml/ (not installed in the image).
+# On top of requirements.txt, which provides rapidfuzz and neo4j.
+scikit-learn==1.9.1
+numpy==2.5.5
+ijson==3.6.0
+minio==7.2.20

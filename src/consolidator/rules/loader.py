@@ -17,6 +17,7 @@ from src.consolidator.rules.company.exact_identifiers import (
     ExactVatMatch,
 )
 from src.consolidator.rules.company.fuzzy import FuzzyNameSameCountry
+from src.consolidator.rules.company.ml_match import MlCompanyMatch
 from src.consolidator.rules.company.name_country import ExactNameCountryMatch
 from src.consolidator.rules.company.successor import SuccessorLeiMatch
 from src.consolidator.rules.gds.node_similarity import (
@@ -45,6 +46,9 @@ def load_all() -> None:
     # Succession consolidation (active + retired LEI → merge, preserve retired
     # in historic_leis). 0.98 confidence — runs after exact-id rules.
     register(SuccessorLeiMatch())
+    # Learned matcher (0.96): names + what two companies' contracts share.
+    # Off unless settings.ml_match_enabled; see rules/company/ml_match.py.
+    register(MlCompanyMatch())
     register(ExactNameCountryMatch())
     register(FuzzyNameSameCountry())
     register(GdsNodeSimilarityCompany())
