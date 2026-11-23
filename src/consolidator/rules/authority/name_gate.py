@@ -190,7 +190,7 @@ def same_number(x: str, y: str) -> bool:
     shorter, longer = sorted((x, y), key=len)
     if len(shorter) >= MIN_CONTAINED_DIGITS and shorter in longer:
         return True
-    return len(x) == len(y) == _UNIT_LEN and x[:_STEM_LEN] == y[:_STEM_LEN]
+    return len(x) == len(y) == _UNIT_LEN and x.startswith(y[:_STEM_LEN])
 
 
 def nuts3(value: object) -> str:
