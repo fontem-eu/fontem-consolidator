@@ -62,6 +62,12 @@ def find_conflict(entity: Entity, candidate: Candidate) -> tuple[str, object, ob
     records the same legal entity by definition, and a registration number
     that differs there means the sources recorded different registry
     identifiers, not different companies.
+
+    The weak tier also compares ACROSS properties where a country's VAT
+    number is its register number (LV, BE, FI, SE, FR, CZ, PT): one
+    record's VAT against the other's registered_as. Sources split the two
+    -- a register loader writes registered_as, TED and GLEIF write vat --
+    so the same-property comparison alone never saw them disagree.
     """
     strong_agreement = False
     for prop, canon in _HARD_IDS_BY_ENTITY.get(entity.entity_type, ()):
@@ -80,7 +86,46 @@ def find_conflict(entity: Entity, candidate: Candidate) -> tuple[str, object, ob
         b = canon(candidate.entity.properties.get(prop))
         if a and b and a != b:
             return prop, a, b
+    if entity.entity_type == "Company":
+        return vat_register_conflict(entity.properties, candidate.entity.properties)
     return None
+
+
+#: The conflicting_property a VAT-versus-register-number conflict reports.
+VAT_REGISTER = "vat_registered_as"
+
+
+def _vat_register_pairs(a: dict, b: dict):
+    """(register number a's VAT embeds, b's registered_as read the same
+    way) for each direction where both exist; b's country must be the
+    VAT's, since a register number only means something in its own."""
+    for left, right, flip in ((a, b, False), (b, a, True)):
+        embedded = identifiers.register_number_in_vat(left.get("vat"))
+        if embedded is None:
+            continue
+        prefix, number = embedded
+        if prefix not in identifiers.vat_prefixes(right.get("country")):
+            continue
+        other = identifiers.register_number_as_in_vat(prefix, right.get("registered_as"))
+        if other is not None:
+            yield (other, number) if flip else (number, other)
+
+
+def vat_register_conflict(a: dict, b: dict) -> tuple[str, str, str] | None:
+    """A VAT on one company and a register number on the other that
+    disagree, where the VAT is documented to BE the register number
+    (identifiers.register_number_in_vat): "LV40003272411" and register
+    50003578531 are two Latvian companies. (property, left, right) with
+    the two register numbers, a's first; None otherwise."""
+    for left, right in _vat_register_pairs(a, b):
+        if left != right:
+            return VAT_REGISTER, left, right
+    return None
+
+
+def vat_register_agrees(a: dict, b: dict) -> bool:
+    """One company's VAT is the other's register number."""
+    return any(left == right for left, right in _vat_register_pairs(a, b))
 
 
 # Six kwargs mirror the conflict-flag :Decision shape (rule, source,

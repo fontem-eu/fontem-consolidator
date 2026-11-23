@@ -11,6 +11,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from src.consolidator import demote_company_authority as dm
+from src.consolidator import demotion
 
 
 class _Result:
@@ -87,8 +88,8 @@ def test_a_run_retracts_waits_lifts_its_own_block_and_proposes_again():
     pairs, _ = asyncio.run(dm.scan(_Driver(graph), "neo4j"))
     emit = AsyncMock(side_effect=len)
     execute = AsyncMock(return_value="flag")
-    with patch.object(dm.eventlog, "emit_retract_same_as_many", emit), \
-         patch.object(dm.actions, "execute", execute):
+    with patch.object(demotion.eventlog, "emit_retract_same_as_many", emit), \
+         patch.object(demotion.actions, "execute", execute):
         done, complete = asyncio.run(dm.demote(_Driver(graph), "neo4j", pairs, batch=2))
     assert (done, complete) == (3, True)
     assert emit.await_count == 2
@@ -104,8 +105,8 @@ def test_a_run_retracts_waits_lifts_its_own_block_and_proposes_again():
 def test_a_dropped_batch_stops_with_nothing_lifted():
     graph = _Graph(ROWS)
     pairs, _ = asyncio.run(dm.scan(_Driver(graph), "neo4j"))
-    with patch.object(dm.eventlog, "emit_retract_same_as_many", AsyncMock(return_value=0)), \
-         patch.object(dm.actions, "execute", AsyncMock()) as execute:
+    with patch.object(demotion.eventlog, "emit_retract_same_as_many", AsyncMock(return_value=0)), \
+         patch.object(demotion.actions, "execute", AsyncMock()) as execute:
         done, complete = asyncio.run(dm.demote(_Driver(graph), "neo4j", pairs, batch=10))
     assert (done, complete) == (0, False)
     assert not any("DELETE n" in q for q in graph.calls)
@@ -115,9 +116,9 @@ def test_a_dropped_batch_stops_with_nothing_lifted():
 def test_a_sink_that_has_not_applied_the_batch_stops_the_run():
     graph = _Graph(ROWS, applied=False)
     pairs, _ = asyncio.run(dm.scan(_Driver(graph), "neo4j"))
-    with patch.object(dm.eventlog, "emit_retract_same_as_many", AsyncMock(side_effect=len)), \
-         patch.object(dm.actions, "execute", AsyncMock()), \
-         patch.object(dm.asyncio, "sleep", AsyncMock()):
+    with patch.object(demotion.eventlog, "emit_retract_same_as_many", AsyncMock(side_effect=len)), \
+         patch.object(demotion.actions, "execute", AsyncMock()), \
+         patch.object(demotion.asyncio, "sleep", AsyncMock()):
         done, complete = asyncio.run(
             dm.demote(_Driver(graph), "neo4j", pairs, batch=10, timeout_s=0.01))
     assert (done, complete) == (0, False)

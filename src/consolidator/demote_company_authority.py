@@ -37,14 +37,13 @@ import argparse
 import asyncio
 import json
 import sys
-import time
 from typing import TextIO
 
 from loguru import logger
 
 from src.config import settings
-from src.consolidator import actions, eventlog
-from src.consolidator.rules.base import Decision
+from src.consolidator import demotion
+from src.consolidator.demotion import Demotion
 from src.consolidator.rules.company.authority_twin import CompanyAuthorityTwin, assert_reason
 
 RULE = CompanyAuthorityTwin.name
@@ -67,23 +66,9 @@ RETURN c.gmr_id AS gmr_id, a.authority_id AS authority_id,
          AS authorities
 """
 
-#: How far the sink has got with a batch. Read only; the edge is bound to a
-#: variable because test_merge_no_self_loops polices :SAME_AS writes by text.
-_APPLIED = """
-UNWIND $pairs AS p
-MATCH (c:Company {gmr_id: p.gmr_id}), (a:Authority {authority_id: p.authority_id})
-RETURN sum(CASE WHEN EXISTS { (c)-[s:SAME_AS]-(a) } THEN 1 ELSE 0 END) AS standing,
-       sum(CASE WHEN EXISTS { (c)-[:NOT_SAME_AS {reviewer: $reviewer}]-(a) } THEN 1 ELSE 0 END)
-         AS blocked
-"""
+SPEC = Demotion(rule=RULE, reviewer=REVIEWER, reason=REASON,
+                source_label="Company", target_label="Authority")
 
-_UNBLOCK = """
-UNWIND $pairs AS p
-MATCH (c:Company {gmr_id: p.gmr_id})-[n:NOT_SAME_AS {reviewer: $reviewer}]-
-      (a:Authority {authority_id: p.authority_id})
-DELETE n
-RETURN count(n) AS lifted
-"""
 
 async def scan(driver, database: str) -> tuple[list[dict], int]:
     """(pairs to demote, assertions read)."""
@@ -104,58 +89,15 @@ async def scan(driver, database: str) -> tuple[list[dict], int]:
     return found, n
 
 
-def _retract_rows(pairs: list[dict]) -> list[dict]:
-    return [{
-        "a_iri": actions.entity_iri("Company", p["gmr_id"]),
-        "b_iri": actions.entity_iri("Authority", p["authority_id"]),
-        "reason": REASON, "reviewer": REVIEWER, "retracted_method": RULE,
-        "domain": "company",
-    } for p in pairs]
-
-
-async def _wait_applied(session, pairs: list[dict], timeout_s: float) -> bool:
-    keys = [{"gmr_id": p["gmr_id"], "authority_id": p["authority_id"]} for p in pairs]
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        rec = await (await session.run(_APPLIED, pairs=keys, reviewer=REVIEWER)).single()
-        if rec and rec["standing"] == 0 and rec["blocked"] == len(pairs):
-            return True
-        await asyncio.sleep(2)
-    return False
-
-
-async def _repropose(driver, database: str, pairs: list[dict]) -> None:
-    for p in pairs:
-        await actions.execute(driver, database, decision=Decision(
-            rule_name=RULE, action="flag", source_id=p["gmr_id"],
-            target_id=p["authority_id"], confidence=CompanyAuthorityTwin.confidence,
-            entity_type="Company", target_type="Authority",
-            details={"demoted": True},
-        ))
-
-
 async def demote(driver, database: str, pairs: list[dict], *, batch: int,
                  timeout_s: float = 300) -> tuple[int, bool]:
-    """Batch by batch: retract, wait for the sink, lift the block, propose.
-    Stops at the first batch that did not land. (pairs demoted, complete)."""
-    done = 0
-    async with driver.session(database=database) as session:
-        for start in range(0, len(pairs), batch):
-            chunk = pairs[start:start + batch]
-            sent = await eventlog.emit_retract_same_as_many(_retract_rows(chunk))
-            if sent != len(chunk):
-                logger.error("demote: {s}/{n} RetractSameAs landed; stopping", s=sent, n=len(chunk))
-                return done, False
-            if not await _wait_applied(session, chunk, timeout_s):
-                logger.error("demote: the sink did not apply the batch within {t}s; stopping "
-                             "(re-run once it has: lifted blocks are idempotent)", t=timeout_s)
-                return done, False
-            keys = [{"gmr_id": p["gmr_id"], "authority_id": p["authority_id"]} for p in chunk]
-            await session.run(_UNBLOCK, pairs=keys, reviewer=REVIEWER)
-            await _repropose(driver, database, chunk)
-            done += len(chunk)
-            logger.info("demote: {d}/{t} pairs back in review", d=done, t=len(pairs))
-    return done, True
+    """Batch by batch: retract, wait for the sink, lift the block, propose
+    (demotion.demote). Stops at the first batch that did not land.
+    (pairs demoted, complete)."""
+    return await demotion.demote(driver, database, SPEC, [{
+        "source_id": p["gmr_id"], "target_id": p["authority_id"],
+        "confidence": CompanyAuthorityTwin.confidence,
+    } for p in pairs], batch=batch, timeout_s=timeout_s)
 
 
 async def run(dry_run: bool, batch: int, out: TextIO) -> bool:

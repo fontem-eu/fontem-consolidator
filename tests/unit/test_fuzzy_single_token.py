@@ -129,11 +129,13 @@ async def test_multi_token_match_keeps_its_similarity_and_auto_merges():
 @pytest.mark.asyncio
 async def test_corroborated_single_token_still_auto_merges():
     """"ALCON NV" / "ALCON" with identifiers on both sides is the benign
-    shape and should not be penalised."""
+    shape and should not be penalised. In Belgium, where NV is a legal form:
+    in Germany "ALCON NV" and "ALCON" are not the same name."""
     rule = FuzzyNameSameCountry()
     d = await rule.resolve(*_pair(
         "ALCON NV", "ALCON",
-        a_props={"lei": "5493001"}, b_props={"vat": "BE0123"},
+        a_props={"lei": "5493001", "country": "BEL"},
+        b_props={"vat": "BE0123", "country": "BEL"},
         sim=1.0,
     ))
     assert d.confidence == 1.0

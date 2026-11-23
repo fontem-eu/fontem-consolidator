@@ -1,0 +1,254 @@
+"""Demote fuzzy-name assertions the fixed rule would only propose.
+
+fuzzy_name_same_country asserted every pair whose normalised names
+scored Jaro-Winkler >= 0.97. Latvia's register load showed what that
+lets through (prod, 2026-11-23): 15 of 57 new assertions were two
+companies -- "A Tehnika" / "AD TEHNIKA", "GP Projects" / "GPT Projects",
+"MOOZ!" with two different register numbers. The owner's bar is that
+anything merged has a very low false-positive rate, so the rule now
+asserts only the SAME name (legal form, punctuation, quotes, case and
+diacritics aside) with no identifier conflict, and proposes the rest
+(rules/company/fuzzy.py `demotion_reason`, `review_cap`).
+
+This command finds the assertions the rule made and would not make now,
+and turns each back into a proposal through demotion.demote: retract,
+wait for the sink, lift the :NOT_SAME_AS the retraction caused, propose
+again. An identifier conflict is proposed with the conflict recorded, so
+the reviewer sees why.
+
+Kept as they are, and listed in the report:
+  - pairs the rule still asserts: the same name, no identifier conflict,
+    and no other registered firm the name could mean (fuzzy.ambiguous_name);
+  - pairs two hard identifiers tie together: the same LEI, VAT, CIK, or
+    register number (+ country), or one's VAT being the other's register
+    number (identifiers.register_number_in_vat);
+  - pairs a person decided: the settled candidate carries a reviewer.
+
+The scan pages through companies by gmr_id, one index range per
+transaction (prod limits a transaction to 90 s and holds 1.07M fuzzy
+:SAME_AS), and only reads; --dry-run stops there.
+
+Usage::
+
+    python -m src.consolidator.demote_fuzzy_names --dry-run --report /tmp/r.json
+    python -m src.consolidator.demote_fuzzy_names --batch 200
+
+Run it as its own Job, or a process with the consolidator's environment
+(Neo4j, EVENTS_DATABASE_URL). A run that stops short exits 1.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import random
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import TextIO
+
+from loguru import logger
+from rapidfuzz.distance import JaroWinkler
+
+from src.config import settings
+from src.consolidator import demotion
+from src.consolidator.demotion import Demotion
+from src.consolidator.retract_number_conflicts import _pages, corroborated
+from src.consolidator.rules.base import Candidate, Entity
+from src.consolidator.rules.company.fuzzy import (
+    NAMES_DIFFER_CONFIDENCE,
+    SINGLE_TOKEN_CONFIDENCE,
+    FuzzyNameSameCountry,
+    _normalise,
+    ambiguous_name,
+    demotion_reason,
+    read_relatives,
+    relatives_prefix,
+    same_company_name,
+)
+from src.consolidator.rules.conflict import find_conflict, vat_register_agrees
+
+RULE = FuzzyNameSameCountry.name
+REVIEWER = "demote_fuzzy_names"
+REASON = ("demoted: fuzzy_name_same_country now asserts only the same name with no "
+          "identifier conflict (owner's low-FPR bar, fontem/gitops#765); back in review")
+SPEC = Demotion(rule=RULE, reviewer=REVIEWER, reason=REASON)
+
+_PROPS = ".name, .name_clean, .country, .lei, .vat, .cik, .registered_as"
+#: Every standing assertion of the rule, read once from its start node,
+#: with whether a person settled the pair.
+_SCAN = f"""
+MATCH (a:Company)
+WHERE a.gmr_id > $after AND a.gmr_id <= $upto
+MATCH (a)-[e:SAME_AS]->(b:Company)
+WHERE coalesce(e.method, e.rule) = $rule
+  AND a.gmr_id <> b.gmr_id
+  AND NOT EXISTS {{ (a)-[:NOT_SAME_AS]-(b) }}
+OPTIONAL MATCH (a)-[k:SAME_AS_CANDIDATE]-(b)
+WITH a, b, e, collect(k.reviewer) AS reviewers
+RETURN a.gmr_id AS a_id, b.gmr_id AS b_id, a {{{_PROPS}}} AS a, b {{{_PROPS}}} AS b,
+       e.confidence AS confidence, [r IN reviewers WHERE r IS NOT NULL][0] AS reviewer
+"""
+
+
+@dataclass
+class Scan:
+    """What a scan found: pairs to demote, pairs kept and why."""
+
+    demote: list[dict] = field(default_factory=list)
+    kept: list[dict] = field(default_factory=list)
+    kept_why: Counter = field(default_factory=Counter)
+    seen: set = field(default_factory=set)
+
+
+def _tied(a: dict, b: dict) -> str | None:
+    """The hard identifier both nodes share, if any."""
+    hard = corroborated({
+        "a_lei": a.get("lei"), "b_lei": b.get("lei"),
+        "a_vat": a.get("vat"), "b_vat": b.get("vat"),
+        "a_reg": a.get("registered_as"), "b_reg": b.get("registered_as"),
+        "a_country": a.get("country"), "b_country": b.get("country"),
+    })
+    if hard:
+        return hard
+    return "vat_registered_as" if vat_register_agrees(a, b) else None
+
+
+def proposal(a: dict, b: dict, reason: str) -> tuple[float, dict]:
+    """The confidence and details a demoted pair is proposed with."""
+    sim = JaroWinkler.normalized_similarity(_normalise(a.get("name") or ""),
+                                            _normalise(b.get("name") or ""))
+    cap = SINGLE_TOKEN_CONFIDENCE if reason == "single_token" else NAMES_DIFFER_CONFIDENCE
+    details: dict = {"jw_similarity": sim, "demotion_reason": reason}
+    if reason == "identifier_conflict":
+        prop, left, right = find_conflict(Entity("Company", "a", a),
+                                          Candidate(Entity("Company", "b", b), {}))
+        details.update(conflict=True, conflicting_property=prop, left=left, right=right)
+    return min(sim, cap), details
+
+
+def _pair(row: dict) -> dict:
+    a, b = row["a"], row["b"]
+    return {"source_id": row["a_id"], "target_id": row["b_id"],
+            "a_name": a.get("name"), "b_name": b.get("name"), "country": a.get("country"),
+            "a_ids": {k: a.get(k) for k in ("lei", "vat", "registered_as") if a.get(k)},
+            "b_ids": {k: b.get(k) for k in ("lei", "vat", "registered_as") if b.get(k)},
+            "asserted_confidence": row.get("confidence")}
+
+
+def classify(row: dict, scan: Scan, relatives: list[dict] | None = None) -> None:
+    """File one scanned pair: kept (with why) or to demote (with why and
+    the proposal it becomes). `relatives` are the pair's
+    (fuzzy.RELATIVES_QUERY) when it has one name; None there reads as
+    "relatives_unread", as the rule fails closed."""
+    a, b = row["a"], row["b"]
+    pair = _pair(row)
+    ambiguity = None
+    if same_company_name(a, b):
+        ambiguity = "relatives_unread" if relatives is None else ambiguous_name(a, b, relatives)
+    reason = demotion_reason(a, b, ambiguity=ambiguity)
+    kept = "asserted" if reason is None else None
+    if kept is None and reason != "identifier_conflict":
+        tie = _tied(a, b)
+        kept = f"shared_{tie}" if tie else None
+    if kept is None and row.get("reviewer"):
+        kept = "reviewed"
+    if kept:
+        scan.kept_why[kept] += 1
+        scan.kept.append({**pair, "kept": kept})
+        return
+    confidence, details = proposal(a, b, reason)
+    scan.demote.append({**pair, "reason": reason, "confidence": confidence, "details": details})
+
+
+async def classify_page(session, rows: list[dict], scan: Scan) -> None:
+    """Classify one page of scanned edges, each pair once; the pairs with
+    one name have their relatives read in one query first."""
+    fresh = []
+    for row in rows:
+        key = frozenset((row["a_id"], row["b_id"]))
+        if key not in scan.seen:
+            scan.seen.add(key)
+            fresh.append(row)
+    asks = [{"key": f"{row['a_id']}|{row['b_id']}",
+             "prefix": relatives_prefix(row["a"], row["b"]), "country": row["a"].get("country")}
+            for row in fresh if same_company_name(row["a"], row["b"])]
+    relatives = await read_relatives(session, asks) if asks else {}
+    for row in fresh:
+        classify(row, scan, relatives.get(f"{row['a_id']}|{row['b_id']}"))
+
+
+async def scan_graph(driver, database: str, page: int = 10_000) -> Scan:
+    """Read every standing assertion of the rule, page by page. Each page's
+    rows are read in full before the next query: one open result per
+    session."""
+    out = Scan()
+    async with driver.session(database=database) as session:
+        async for after, upto in _pages(session, page):
+            result = await session.run(_SCAN, rule=RULE, after=after, upto=upto)
+            rows = [dict(rec) async for rec in result]
+            await classify_page(session, rows, out)
+    return out
+
+
+def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool], kept_sample: int) -> dict:
+    """Counts, every pair to demote, and a random sample of the kept."""
+    demoted, complete = outcome
+    sample = random.Random(765).sample(scan.kept, min(kept_sample, len(scan.kept)))
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "dry_run": dry_run,
+        "rule": RULE,
+        "counts": {
+            "assertions": len(scan.seen),
+            "kept": dict(scan.kept_why),
+            "to_demote": dict(Counter(p["reason"] for p in scan.demote)),
+            "demoted": demoted,
+        },
+        "complete": complete,
+        "demote": scan.demote,
+        "kept_sample": sample,
+    }
+
+
+async def run(opts: argparse.Namespace, out: TextIO) -> bool:
+    """Scan, optionally demote, write the report. True when complete."""
+    from src.consolidator.neo4j.client import close_driver, get_driver  # pylint: disable=import-outside-toplevel
+    driver = await get_driver()
+    try:
+        scan = await scan_graph(driver, settings.neo4j_database, opts.page)
+        logger.info("{mode}: {n} assertions by {rule}; {k} kept, {d} to demote",
+                    mode="DRY RUN" if opts.dry_run else "scan", n=len(scan.seen), rule=RULE,
+                    k=len(scan.kept), d=len(scan.demote))
+        outcome = (0, True) if opts.dry_run else await demotion.demote(
+            driver, settings.neo4j_database, SPEC, scan.demote, batch=opts.batch)
+        json.dump(report(scan, dry_run=opts.dry_run, outcome=outcome,
+                         kept_sample=opts.kept_sample), out, indent=1, ensure_ascii=False)
+        out.write("\n")
+        return outcome[1]
+    finally:
+        await close_driver()
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--dry-run", action="store_true", help="scan and report; change nothing")
+    parser.add_argument("--batch", type=int, default=200, help="pairs per RetractSameAs batch")
+    parser.add_argument("--page", type=int, default=10_000,
+                        help="companies per scan transaction (prod limits one to 90 s)")
+    parser.add_argument("--kept-sample", type=int, default=500,
+                        help="kept pairs to list in the report, at random")
+    parser.add_argument("--report", help="JSON report path (default: stdout)")
+    args = parser.parse_args(argv)
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as out:
+            complete = asyncio.run(run(args, out))
+    else:
+        complete = asyncio.run(run(args, sys.stdout))
+    if not complete:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
