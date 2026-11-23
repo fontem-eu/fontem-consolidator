@@ -1,0 +1,122 @@
+# company-match — model card
+
+Gradient-boosted trees that decide whether two `:Company` nodes are the same
+legal entity, from their names and from what their contracts share. Served by
+the `ml_company_match` rule (`src/consolidator/rules/company/ml_match.py`);
+features, profiles and the tree evaluator live in `src/consolidator/ml/` and
+are imported by the training code here, so training and serving compute every
+feature with the same function.
+
+## Decisions
+
+| score (strictly above) | action | meaning |
+|---|---|---|
+| `auto` threshold | assert (through the global auto-merge gate) | no calibration negative scored this high (FP0) |
+| `candidate` threshold | `:SAME_AS_CANDIDATE` | 0.1% of calibration negatives score above it (FP0.1) |
+| below | nothing | |
+
+Thresholds are per regime: `context` when both companies have contracts,
+`name_only` when either has none (a GLEIF record meeting a TED supplier).
+
+The rule abstains — no decision at all — on:
+
+- **identical names** (after folding case, accents, punctuation): the
+  same-name problem. The model was neither trained nor calibrated on it, and
+  `exact_name_country_match` keeps flagging those pairs as before;
+- **dissimilar names** (token-set ratio < 80): every training negative was
+  drawn at ≥ 80, so the model has never seen an unrelated name next to a
+  shared buyer list, and two suppliers of one hospital must not look like
+  one firm to it. 923 real positives (11%) sit below the gate;
+- **hard-identifier conflicts** (LEI / VAT / CIK / registration number).
+
+## Features (`FEATURES` in `src/consolidator/ml/features.py`)
+
+- **Name** (16): string similarities on the folded name and its core (legal
+  forms and stopwords removed), token overlap, first/last token, containment,
+  the fuzzy rule's number guard, core length.
+- **Legal form** (3): forms parsed from the name in ~25 EU conventions
+  including long forms ("Sabiedrība ar ierobežotu atbildību" = SIA); conflict,
+  count of differing forms, holding/SAD flag ("Galp Energia, SGPS, S.A." vs
+  "Galp Energia, S.A." have identical cores).
+- **Context** (14, NaN when either side has no contracts): shared buyers
+  (Jaccard, cosine, count, Adamic-Adar weighted by buyer size), contract NUTS-3
+  and NUTS-2 overlap, CPV division and group profile, active years, median
+  contract value.
+
+Each company's profile is its 200 most recent contracts; one buyer per
+contract. In BASE the buyer location is the buyer's NUTS-3; in the graph it is
+the contract's place of performance.
+
+## Data — release v1 (`ml/releases/company-match-v1.json`)
+
+Bytes in MinIO (`s3://ml-datasets/company-match/v1/`, fontem-shared, bucket
+versioning on); the manifest in git names every file by sha256.
+
+| file | pairs | labels |
+|---|---|---|
+| `base-pt-v1.jsonl.gz` | 25,095 | BASE 2024+2025 supplier spellings; same NIF = same entity (legal persons only, valid check digit). Positives: a NIF's two most-used spellings. Negatives: up to five lookalikes per anchor (token-set ≥ 80, same first core token, different NIF) |
+| `graph-v1.jsonl.gz` | 31,873 | shared Neo4j: same canonical VAT (positives), different VAT or LEI with a similar name (negatives), pending `SAME_AS_CANDIDATE` pairs with different LEIs |
+| `graph-split-v1.jsonl.gz` | 6,074 | synthetic positives: a TED supplier's contracts split in two, one half's name varied (legal form expanded or dropped, typo, address tail, accents). Training only; never in reported recall |
+
+Every pair with context on both sides is also used with one side's contracts
+removed, which is how the model learns the `name_only` regime.
+
+## Training and calibration (`python -m ml.train`)
+
+`HistGradientBoostingClassifier` (300 iterations, learning rate 0.05, 31 leaves,
+L2 1.0, seed 0), scikit-learn 1.9.1. Thresholds come from out-of-fold scores:
+five folds grouped by anchor company, so each pair is scored by a model that
+never saw it. The shipped model is then trained on every row.
+
+## Metrics (out-of-fold, real pairs only)
+
+| regime | positives | negatives | recall @ auto | recall @ candidate | ROC AUC |
+|---|---|---|---|---|---|
+| context | 7,062 | 20,509 | 16.1% | 56.4% | 0.993 |
+| name_only | 7,065 | 44,680 | 1.4% | 25.3% | 0.977 |
+
+By source (context regime): BASE Portugal 16.4% / 57.0%; graph same-VAT
+pairs (171, from 18 countries) 4.1% / 31.6%.
+
+**Cross-fold check** — thresholds set on four folds, false positives counted
+on the fifth: the `auto` threshold let through **2 of 20,509** context
+negatives and **2 of 44,680** name-only ones; the `candidate` threshold 20
+and 45 (0.1% as designed). "FP0" is the maximum of the negatives we hold, so
+it means "about 1 in 10,000", not "never".
+
+## Known limits
+
+- **Portugal-heavy.** 7,062 real positives, 6,891 of them Portuguese; recall
+  on other countries' real pairs is a quarter to a half of Portugal's.
+- **Label noise sets the auto threshold.** The highest-scoring negatives
+  include likely mistyped tax numbers ("Instituto Nacional de Administração,
+  I.P." / "…IP" under two NIFs). Labels are kept as recorded, which makes the
+  threshold conservative.
+- **Corporate families** (holding vs operating company, club vs football SAD,
+  regional dealers) are the remaining true hard negatives.
+- **Same-name pairs** are out of scope for v1 (see above).
+
+## Retrain and release
+
+```sh
+# datasets
+python -m ml.build_base_pt  base-pt-v2.jsonl.gz contratos2024.zip contratos2025.zip
+NEO4J_URI=... NEO4J_USER=... NEO4J_PASSWORD=... python -m ml.build_graph       graph-v2.jsonl.gz
+NEO4J_URI=... NEO4J_USER=... NEO4J_PASSWORD=... python -m ml.build_graph_split graph-split-v2.jsonl.gz
+# train (prints the metrics; writes model + golden predictions)
+python -m ml.train src/consolidator/ml/models/company_match_v2.json \
+    tests/unit/fixtures/company_match_v2_golden.json *.jsonl.gz
+# publish bytes to MinIO, manifest to git
+MINIO_ENDPOINT=... MINIO_ACCESS_KEY=... MINIO_SECRET_KEY=... \
+    python -m ml.publish 2 ml/releases/company-match-v2.json \
+    src/consolidator/ml/models/company_match_v2.json *.jsonl.gz
+```
+
+Training dependencies: `ml/requirements.txt` (on top of `requirements.txt`).
+The graph builders only read (`READ_ACCESS` sessions).
+
+## Rollout
+
+`CONSOLIDATOR_ML_MATCH_ENABLED` (chart value `mlMatchEnabled`) defaults to
+off, because prod renders this chart from main. fontem-shared turns it on.
+Prod stays off until the owner approves it.

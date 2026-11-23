@@ -1,0 +1,37 @@
+{
+  "name": "company-match",
+  "version": "1",
+  "files": [
+    {
+      "file": "company_match_v1.json",
+      "sha256": "08d47acb961189733b889c9a6166a4a16f5c60655dcd82b870054d9976975547",
+      "bytes": 526694,
+      "object": "s3://ml-datasets/company-match/v1/company_match_v1.json"
+    },
+    {
+      "file": "base-pt-v1.jsonl.gz",
+      "sha256": "82037caea2f4003dad7437ca1b4f708de9ffa624427586d9d320bb8ec5de4762",
+      "bytes": 4476846,
+      "rows": 25095,
+      "source": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); suppliers with legal-person NIFs only; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/v1/base-pt-v1.jsonl.gz"
+    },
+    {
+      "file": "graph-v1.jsonl.gz",
+      "sha256": "58e79cd518eda418df60723b2d4e0b82e41d218aa2f07b1adb4c7a4c12e54787",
+      "bytes": 2521444,
+      "rows": 31873,
+      "source": "fontem-shared Neo4j (TED suppliers, GLEIF records); labels = canonical VAT / LEI",
+      "object": "s3://ml-datasets/company-match/v1/graph-v1.jsonl.gz"
+    },
+    {
+      "file": "graph-split-v1.jsonl.gz",
+      "sha256": "0370444d2572c9976860726681943bbf82cab2ae5dd57443ed23691e302a40d6",
+      "bytes": 2056063,
+      "rows": 6074,
+      "source": "fontem-shared Neo4j TED suppliers with >= 4 contracts, contracts split in two and one name varied; synthetic positives, training only",
+      "object": "s3://ml-datasets/company-match/v1/graph-split-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

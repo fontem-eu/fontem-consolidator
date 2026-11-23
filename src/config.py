@@ -100,6 +100,19 @@ class Settings(BaseSettings):
     # the rule silently abstained on every Authority for 52 days.)
     embedding_cosine_accepted_encoders: str = ""
 
+    # Learned company matching (rules/company/ml_match.py): the company-match
+    # model asserts above its FP0 threshold and flags above FP0.1. Off unless
+    # an environment turns it on -- prod renders this chart from main, so the
+    # default must be the safe one. Empty model path = the model shipped in
+    # src/consolidator/ml/models/.
+    ml_match_enabled: bool = False
+    ml_match_model_path: str = ""
+    # Fulltext hits scored per entity, as the fuzzy rule's 20.
+    ml_match_top_k: int = 20
+    # Most recent contracts read per company. Must match what the training
+    # profiles used (ml/build_*.py MAX_CONTRACTS), or the features drift.
+    ml_match_max_contracts: int = 200
+
     # Wikidata linking: HAS_WIKI from Company / Authority / Lobbyist to the
     # item they are (gitops docs/roadmap/wikidata-enrichment.md).
     #
