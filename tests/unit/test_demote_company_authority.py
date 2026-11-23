@@ -31,6 +31,9 @@ class _Result:
     async def single(self):
         return self._rows[0] if self._rows else None
 
+    async def consume(self):
+        self._rows = []
+
 
 def _row(gid, name, companies=1, authorities=1, **company):
     return {"gmr_id": gid, "authority_id": f"a-{gid}",
