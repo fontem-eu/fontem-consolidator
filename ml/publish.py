@@ -5,8 +5,9 @@ holds the manifest that names them by sha256, so a model in the repo points
 at exactly the data that trained it and anyone with bucket access can check.
 
 usage: MINIO_ENDPOINT=127.0.0.1:19000 MINIO_ACCESS_KEY=... MINIO_SECRET_KEY=... \\
-       python -m ml.publish VERSION MANIFEST.json MODEL.json|- DATASET.jsonl.gz [...]
+       python -m ml.publish [--name NAME] VERSION MANIFEST.json MODEL.json|- DATASET.jsonl.gz [...]
 MODEL "-" publishes datasets only (experiment data with no model release).
+NAME is the model family and the bucket prefix (default company-match).
 """
 
 import gzip
@@ -21,7 +22,7 @@ from minio.commonconfig import ENABLED
 from minio.versioningconfig import VersioningConfig
 
 BUCKET = "ml-datasets"
-PREFIX = "company-match"
+DEFAULT_NAME = "company-match"
 SOURCES = {
     "base-pt": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); "
                "suppliers with legal-person NIFs only; labels = same NIF",
@@ -32,6 +33,10 @@ SOURCES = {
                          "company's contracts split in two; labels = same NIF",
     "graph-same-name": "fontem-shared Neo4j, identical name_clean + country; labels = canonical "
                        "VAT / LEI, plus synthetic split positives",
+    "same-name": "fontem-prod Neo4j (read-only, gmr_id prefix pages) + BASE 2020-2026: names "
+                 "that fold to one string; labels = VAT (check digits, > 2 edits apart) / LEI / "
+                 "register number / NIF, plus synthetic split positives; population features "
+                 "from the serving read",
 }
 
 
@@ -53,8 +58,12 @@ def describe(path: Path) -> dict:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    name = DEFAULT_NAME
+    if args[0] == "--name":
+        name, args = args[1], args[2:]
     version, manifest_path, model_path, datasets = (
-        sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
+        args[0], Path(args[1]), Path(args[2]), [Path(p) for p in args[3:]])
     client = Minio(os.environ["MINIO_ENDPOINT"], access_key=os.environ["MINIO_ACCESS_KEY"],
                    secret_key=os.environ["MINIO_SECRET_KEY"], secure=False)
     if not client.bucket_exists(BUCKET):
@@ -63,10 +72,10 @@ def main() -> None:
     paths = ([] if str(model_path) == "-" else [model_path]) + datasets
     files = [describe(p) for p in paths]
     for path, entry in zip(paths, files):
-        key = f"{PREFIX}/v{version}/{path.name}"
+        key = f"{name}/v{version}/{path.name}"
         client.fput_object(BUCKET, key, str(path), metadata={"sha256": entry["sha256"]})
         entry["object"] = f"s3://{BUCKET}/{key}"
-    manifest = {"name": "company-match", "version": version, "files": files,
+    manifest = {"name": name, "version": version, "files": files,
                 "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"}
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(manifest, indent=2))

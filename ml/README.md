@@ -118,8 +118,9 @@ The graph builders only read (`READ_ACCESS` sessions).
 ## Rollout
 
 `CONSOLIDATOR_ML_MATCH_ENABLED` (chart value `mlMatchEnabled`) defaults to
-off, because prod renders this chart from main. fontem-shared turns it on.
-Prod stays off until the owner approves it.
+off, because prod renders this chart from main. On in fontem-shared
+(gitops#790) and, by the owner's decision, in prod since 2026-11-23 21:40
+(fontem-prod-release#220).
 
 ## Experiments
 
@@ -128,3 +129,48 @@ rules engine on the same labelled pairs, the same-country-same-name question
 (general model with a fair share of such pairs vs a specialist; what a name
 borne by one registered company settles), and a rule-by-rule redundancy
 verdict.
+
+# company-same-name — model card (v1, shipped off)
+
+The counterpart for the pairs company-match abstains on: two names that fold to
+one string. Rule `ml_same_name_match` (`src/consolidator/rules/company/ml_same_name.py`),
+flag `CONSOLIDATOR_ML_SAME_NAME_ENABLED` / chart `mlSameNameEnabled`, **off
+everywhere** — it did not meet the bar company-match met (below).
+
+**Features**: the company-match features (the name part is constant here) plus
+four population features (`src/consolidator/ml/population.py`): how many OTHER
+nodes in the country bear the name, their distinct register-issued identities
+and VATs, and how many won contracts. The pair itself is excluded — counted in,
+its own two identifiers would label every non-match.
+
+**Data** (`ml/releases/company-same-name-v1.json`, MinIO
+`s3://ml-datasets/company-same-name/v1/`; `python -m ml.build_same_name`, read-only
+against prod in gmr_id prefix pages): 20,820 pairs — graph pairs labelled by
+VAT (3,388 different / 6 same), LEI (6,314 GLEIF homonyms / 2), BASE 2020–2026 by
+NIF (452 / 4,257), and 6,400 synthetic splits. A VAT labels a pair only when both
+numbers pass their country's check digits (`ml/vat_check.py`: Spain's ES300…
+codes and Poland's PL0000… court numbers fill VAT fields next to real CIFs and
+NIPs — Medela, GE Healthcare, HORIBA, Edwards) and differ by more than two edits.
+
+**Results** (out-of-fold, grouped by name, real pairs):
+
+| regime | recall @FP0 | @FP0.1 | cross-fold FP @auto |
+|---|---|---|---|
+| context | 8.3% | 11.3% | 1 / 3,803 |
+| name_only | 0.2% | 2.2% | 1 / 10,155 |
+
+**Why it stays off.** The highest-scoring "different" pairs are mostly one firm
+under two identifiers — identical names, the same buyers and regions, no other
+namesake: "Mário Reis Pereira, Lda." under two NIFs (Portugal's register keeps
+firm names unique), "PALVIDAS, Transp. de Doentes", a sole trader under two IČO.
+In the same-name band identifier labels are noise exactly where FP0 is set, so
+the threshold sits above pairs that are right and recall collapses. Clean
+same-name negatives need register facts (KRS, Handelsregister, RNPC loads with
+`registered_as`), not identifiers typed into notices. Train again on those.
+
+**The rule it would replace.** fuzzy_name_same_country's same-name path
+(#417–#425, in prod since 2026-11-23 09:33) on prod's 474 Portuguese assertions
+of the week before 22:00 that day: 362 join names BASE gives one and the same
+NIF, none join names with different single NIFs, 59 carry names big suppliers
+appear under with mistyped NIFs (B. Braun, Medtronic, Roche — one firm each), 53
+are not in BASE. No provable false merge.
