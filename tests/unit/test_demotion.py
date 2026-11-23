@@ -68,3 +68,58 @@ def test_the_unblock_has_committed_before_any_proposal():
         done = asyncio.run(demotion.demote(_Driver(_Session(log)), "neo4j", spec, pairs, batch=10))
     assert done == (3, True)
     assert log == ["unblock sent", "unblock consumed", "propose", "propose", "propose"]
+
+
+def test_no_batch_starts_after_the_window_closes():
+    log: list[str] = []
+    spec = demotion.Demotion(rule="r", reviewer="r", reason="x")
+    pairs = [{"source_id": f"a{i}", "target_id": f"b{i}", "confidence": 0.96} for i in range(3)]
+    emit = AsyncMock(side_effect=len)
+    with patch.object(demotion.eventlog, "emit_retract_same_as_many", emit), \
+         patch.object(demotion.actions, "execute", AsyncMock(return_value="flag")):
+        done = asyncio.run(demotion.demote(
+            _Driver(_Session(log)), "neo4j", spec, pairs, batch=1,
+            pace=demotion.Pace(batch=1, until=0.0)))
+    assert done == (0, False)
+    emit.assert_not_awaited()
+
+
+class _StrandedSession(_Session):
+    def __init__(self, log, rows):
+        super().__init__(log)
+        self.rows = rows
+
+    async def run(self, query, **params):
+        if "NOT_SAME_AS {reviewer: $reviewer}]->" in query:
+            return _Rows(self.rows)
+        return await super().run(query, **params)
+
+
+class _Rows(_Result):
+    def __init__(self, rows):
+        super().__init__(rows)
+
+    def __aiter__(self):
+        self._it = iter(self._rows)
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._it)
+        except StopIteration as exc:
+            raise StopAsyncIteration from exc
+
+
+def test_pairs_an_interrupted_run_left_blocked_are_lifted_and_proposed():
+    log: list[str] = []
+    rows = [{"source_id": "a1", "target_id": "b1", "a": {"name": "X"}, "b": {"name": "Y"}}]
+    spec = demotion.Demotion(rule="r", reviewer="r", reason="x")
+    execute = AsyncMock(return_value="flag")
+    with patch.object(demotion.actions, "execute", execute):
+        n = asyncio.run(demotion.repair_stranded(
+            _Driver(_StrandedSession(log, rows)), "neo4j", spec,
+            lambda a, b: (0.96, {"demotion_reason": "names_differ"})))
+    assert n == 1
+    assert log == ["unblock sent", "unblock consumed"]
+    decision = execute.await_args.kwargs["decision"]
+    assert (decision.source_id, decision.target_id, decision.action) == ("a1", "b1", "flag")

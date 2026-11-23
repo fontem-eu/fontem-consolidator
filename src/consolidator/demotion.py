@@ -17,6 +17,13 @@ demote_fuzzy_names). For each batch of pairs:
 A batch whose events did not land, or that the sink did not apply in
 time, stops the run with nothing lifted; a re-run picks it up (a pair
 still carrying its :SAME_AS is found by the command's scan again).
+
+A run can be told to stop by a wall-clock time (`until`), checked between
+batches, and to pause between batches (`pause`), so a long demotion can
+run in daytime windows at a pace prod bears. A run killed mid-batch
+(eviction, node reboot) can leave pairs the sink retracted but nobody
+lifted and proposed; stranded_blocks / repair_stranded find and finish
+those, by the demotion's reviewer tag.
 """
 from __future__ import annotations
 
@@ -105,20 +112,39 @@ async def _repropose(driver, database: str, spec: Demotion, pairs: list[dict]) -
         ))
 
 
+@dataclass(frozen=True)
+class Pace:
+    """How fast a demotion may go: pairs per batch, seconds to rest
+    between batches, and the wall-clock time (epoch seconds) after which
+    no new batch starts."""
+
+    batch: int = 200
+    pause: float = 0.0
+    until: float | None = None
+
+
 # The pairs, the spec and the batching are each the caller's; bundling
 # them would only rename the arguments.
 async def demote(  # pylint: disable=too-many-arguments
     driver, database: str, spec: Demotion, pairs: list[dict], *, batch: int,
-    timeout_s: float = 300,
+    timeout_s: float = 300, pace: Pace | None = None,
 ) -> tuple[int, bool]:
     """Batch by batch: retract, wait for the sink, lift the block, propose.
     Each pair: source_id, target_id, the confidence to propose it at and
     optional proposal details. Stops at the first batch that did not
-    land. (pairs demoted, complete)."""
+    land, or before a batch that would start after `pace.until`.
+    (pairs demoted, complete)."""
+    pace = pace or Pace(batch=batch)
     done = 0
     async with driver.session(database=database) as session:
-        for start in range(0, len(pairs), batch):
-            chunk = pairs[start:start + batch]
+        for start in range(0, len(pairs), pace.batch):
+            if pace.until is not None and time.time() >= pace.until:
+                logger.info("demote: window closed at {d}/{t}; the rest waits for the next run",
+                            d=done, t=len(pairs))
+                return done, False
+            if start and pace.pause:
+                await asyncio.sleep(pace.pause)
+            chunk = pairs[start:start + pace.batch]
             sent = await eventlog.emit_retract_same_as_many(retract_rows(spec, chunk))
             if sent != len(chunk):
                 logger.error("demote: {s}/{n} RetractSameAs landed; stopping", s=sent, n=len(chunk))
@@ -140,3 +166,44 @@ async def demote(  # pylint: disable=too-many-arguments
             done += len(chunk)
             logger.info("demote: {d}/{t} pairs back in review", d=done, t=len(pairs))
     return done, True
+
+
+def stranded_query(spec: Demotion) -> str:
+    """Pairs a demotion's retraction reached but its lift did not: the
+    sink wrote the :NOT_SAME_AS with the demotion's reviewer tag and the
+    run died before lifting it. Read only."""
+    return f"""
+MATCH (a:{spec.source_label})-[n:NOT_SAME_AS {{reviewer: $reviewer}}]->(b:{spec.target_label})
+RETURN a.{actions.key_property(spec.source_label)} AS source_id,
+       b.{actions.key_property(spec.target_label)} AS target_id,
+       a {{.name, .name_clean, .country, .lei, .vat, .cik, .registered_as}} AS a,
+       b {{.name, .name_clean, .country, .lei, .vat, .cik, .registered_as}} AS b
+"""
+
+
+async def repair_stranded(driver, database: str, spec: Demotion, propose) -> int:
+    """Lift and propose the pairs stranded_query finds. `propose(a, b)`
+    gives (confidence, details) for a pair's node properties. The block
+    is only lifted once no :SAME_AS stands (the sink has applied it).
+    Returns the pairs repaired."""
+    async with driver.session(database=database) as session:
+        result = await session.run(stranded_query(spec), reviewer=spec.reviewer)
+        rows = [dict(r) async for r in result]
+        if not rows:
+            return 0
+        pairs = []
+        for r in rows:
+            confidence, details = propose(r["a"], r["b"])
+            pairs.append({"source_id": r["source_id"], "target_id": r["target_id"],
+                          "confidence": confidence, "details": details})
+        if not await _wait_applied(session, spec, pairs, 300):
+            logger.error("demote: {n} stranded pairs still carry :SAME_AS; not lifting",
+                         n=len(pairs))
+            return 0
+        result = await session.run(spec.unblock_query(), pairs=_keys(pairs),
+                                   reviewer=spec.reviewer)
+        await result.consume()
+    await _repropose(driver, database, spec, pairs)
+    logger.info("demote: {n} pairs an interrupted run left blocked are back in review",
+                n=len(pairs))
+    return len(pairs)

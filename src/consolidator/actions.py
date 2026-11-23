@@ -73,6 +73,11 @@ def _id_key(label: str) -> str:
     return _ID_KEY_BY_LABEL.get(label, "authority_id")
 
 
+def key_property(label: str) -> str:
+    """The property a label's nodes are keyed by: gmr_id, authority_id, ..."""
+    return _id_key(label)
+
+
 def match_pair(
     source_label: str, target_label: str,
     source_param: str = "$source_id", target_param: str = "$target_id",
