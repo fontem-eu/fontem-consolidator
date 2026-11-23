@@ -60,14 +60,20 @@ _DIGITS = re.compile(r"\d+")
 _CLEAN = re.compile(r"[\W_]+")
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 
+#: Words that only tie a name together ("de", "la", "und", "sa"). They
+#: are part of every template, but name no kind of body: "CSC Vitae SA"
+#: holds one and names no place.
+_CONNECTIVES = frozenset("""
+a al als an and at au aux d da das de dei del della delle dello den der des
+di do dos du e el en et for für i im in la las le les lo los na nad of och og
+pod pre pri przy s sa se si su the to u um und v ve w we y z za ze zu
+""".split())
+
 #: Words that name a KIND of public body, or tie the name together, in
 #: the EU languages TED and the Recovery Fund use. A name made only of
 #: these (and legal forms) is a template: it fits every county, town or
 #: hospital of its kind. Lower-case; inflected forms listed where common.
-_TEMPLATE_WORDS = frozenset("""
-a al als an and at au aux d da das de dei del della delle dello den der des
-di do dos du e el en et for für i im in la las le les lo los na nad of och og
-pod pre pri przy s sa se si su the to u um und v ve w we y z za ze zu
+_TEMPLATE_WORDS = _CONNECTIVES | frozenset("""
 gmina gminy gminie miasto miasta miejski miejska miejskie miejskiego miejskiej
 powiat powiatu powiatowy powiatowa powiatowe powiatowego powiatowej
 wojewódzki wojewódzka wojewódzkie wojewódzkiego wojewódzkiej województwo
@@ -192,16 +198,25 @@ def assert_reason(
         return "locality"
     name = company.get("name") or authority.get("name")
     if companies == 1 and authorities == 1 and not is_template(name) and (
-            _clean_len(name) >= SHORT_NAME or _names_a_place(name)):
+            _clean_len(name) >= SHORT_NAME
+            or names_a_place(company.get("name"), authority.get("name"))):
         return "unique_name"
     return None
 
 
-def _names_a_place(name: str | None) -> bool:
-    """A template word next to a word of its own: "Miasto Konin", "Stadt
-    Stein", "Obec Psáry" -- short, but the kind of body plus its place."""
-    words = [w for w in _WORD.findall((name or "").lower()) if len(w) > 1]
-    return any(w in _TEMPLATE_WORDS for w in words) and not is_template(name)
+def names_a_place(*names: str | None) -> bool:
+    """A kind of body next to a word of its own in either spelling:
+    "Miasto Konin", "Stadt Stein", "Obec Psáry" -- short, but the kind of
+    body plus its place. A connective ("de", "sa") is no kind of body, and
+    both spellings are read so the verdict does not hang on which one
+    comes first ("CSC VITAE, SA" / "CSCVITAE, S. A.")."""
+    return any(_names_a_place(n) for n in names if n)
+
+
+def _names_a_place(name: str) -> bool:
+    words = [w for w in _WORD.findall(name.lower()) if len(w) > 1]
+    return (any(w in _TEMPLATE_WORDS and w not in _CONNECTIVES for w in words)
+            and not is_template(name))
 
 
 class CompanyAuthorityTwin(Rule):

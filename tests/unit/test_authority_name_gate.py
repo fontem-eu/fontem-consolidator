@@ -142,3 +142,22 @@ def test_a_unique_name_asserts():
 def test_a_short_kind_and_place_asserts():
     a, b = _node("Gmina Kietrz"), _node("GMINA KIETRZ.")
     assert gate(a, b, [a, b]) == ("unique_name", None)
+
+
+@pytest.mark.parametrize("x, y", [
+    ("CSC VITAE, SA", "CSCVITAE, S. A."),
+    ("CSCVITAE, S. A.", "CSC VITAE, SA"),
+    ("CSCVITAE, SA", "Csc Vitae, S. A."),
+])
+def test_a_connective_is_no_place(x, y):
+    """ "sa" is a connective, not a kind of body: the short name is only
+    proposed, in either order (prod 2026-11-23 asserted three of these)."""
+    a, b = _node(x), _node(y)
+    assert gate(a, b, [a, b]) == (None, "short_name")
+    assert gate(b, a, [a, b]) == (None, "short_name")
+
+
+def test_a_kind_of_body_in_either_spelling_names_a_place():
+    a, b = _node("GMINAKIETRZ"), _node("Gmina Kietrz")
+    assert gate(a, b, [a, b]) == ("unique_name", None)
+    assert gate(b, a, [a, b]) == ("unique_name", None)
