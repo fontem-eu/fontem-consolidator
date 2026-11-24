@@ -189,6 +189,39 @@ NIF (Portugal's register keeps names unique): a label error, not a false match.
 The closest-spelling variant on the same cases: cluster 30.4% found / 6.2%
 asserted.
 
+## v2, measured the way production runs it (2026-11-24, correction)
+
+The head-to-head above counts only the anchor's turn. In production every
+member of a cluster is a node with its own turn in the sweep, and SAME_AS
+carries a match to the rest. Counting a duplicate found when ANY member's turn
+finds it, and every member's search for false positives (same 2,455 companies,
+`pooling_v2.py`, rows "every member"):
+
+| | found | asserted | false assert | false proposals (of 669) |
+|---|---|---|---|---|
+| v1, each member alone | 56.4% | 14.9% | 0 | 11 |
+| v2, each member with the cluster pooled | 59.5% | 14.3% | 1* | 11 |
+
+So v2's recall gain in production is ~3 points, not the 5–21 the anchor-only
+table suggests; the release note of fontem-prod-release#223 overstated it. v2
+also vetoes joins across clusters with different identifiers and stops
+re-proposing pairs already joined (290 of 380 v1 decisions in a 1,800-company
+shared sample).
+
+**Comparing the candidate with every wording in the cluster** (owner's idea,
+2026-11-24) already happens through the members' own turns — it is what takes
+v1 from 39.8% (anchor only) to 56.4%. Built into the features it only loses,
+because the closest of several spellings raises lookalikes as much as matches
+(anchor-only head-to-head, joint calibration; `--both-names` / `--search-all`):
+
+| names judged on | node with contracts | node without, cluster has some |
+|---|---|---|
+| own spelling (shipped v2) | 45.1% | 38.8% |
+| closest spelling | 35.3% | 31.8% |
+| own + closest side by side (56 features) | 39.0% | 34.0% |
+
+Searching under every spelling changes no recall here; it only adds lookalikes.
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to

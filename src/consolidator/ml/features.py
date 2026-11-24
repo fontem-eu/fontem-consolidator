@@ -268,3 +268,19 @@ def pair_features_v2(a: Profile, b: Profile, closest: bool = True) -> list[float
     return (_name_features(x, y) + _context_features(a, b)
             + [math.log1p(sizes[0]), math.log1p(sizes[1]),
                math.log1p(names[0]), math.log1p(names[1])])
+
+
+# ── Both comparisons (study, model v3 candidate) ──────────────────────────────
+# The node's own spelling AND the closest spelling across both clusters, side
+# by side: the model learns how far to trust a close match to SOME spelling of
+# a cluster, rather than being made to trust it (closest only) or never see it
+# (own only).
+CLOSEST_FEATURES = ["best_" + f for f in NAME_FEATURES + FORM_FEATURES]
+FEATURES_V3 = FEATURES_V2 + CLOSEST_FEATURES
+
+
+def pair_features_v3(a: Profile, b: Profile) -> list[float]:
+    """v2's features on each node's own spelling, plus the name and legal-form
+    features of the closest pair of spellings across both clusters."""
+    x, y = best_names(a, b)
+    return pair_features_v2(a, b, closest=False) + _name_features(x, y)
