@@ -123,6 +123,8 @@ spec:
             # environment's values turn it on, for the same reason as Wikidata.
             - name: CONSOLIDATOR_ML_MATCH_ENABLED
               value: "{{ .Values.mlMatchEnabled | default false }}"
+            - name: CONSOLIDATOR_ML_MATCH_POOLING
+              value: "{{ .Values.mlMatchPooling | default false }}"
             - name: CONSOLIDATOR_ML_SAME_NAME_ENABLED
               value: "{{ .Values.mlSameNameEnabled | default false }}"
             # Labels the sweep rotates over. Lobbyist is only worth adding

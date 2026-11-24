@@ -1,0 +1,45 @@
+{
+  "name": "company-match",
+  "version": "2",
+  "files": [
+    {
+      "file": "company_match_v2.json",
+      "sha256": "5992ae60c62f8e5056ac1c161cfb4c792eb4ec6b73d7c8316be888bc032175c6",
+      "bytes": 529816,
+      "object": "s3://ml-datasets/company-match/v2/company_match_v2.json"
+    },
+    {
+      "file": "base-pt-v1.jsonl.gz",
+      "sha256": "82037caea2f4003dad7437ca1b4f708de9ffa624427586d9d320bb8ec5de4762",
+      "bytes": 4476846,
+      "rows": 25095,
+      "source": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); suppliers with legal-person NIFs only; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/v2/base-pt-v1.jsonl.gz"
+    },
+    {
+      "file": "base-pt-pooled-v2.jsonl.gz",
+      "sha256": "120919e6c78439601ff05f35668f9feeebf84fb078af23d734e4a871ccd6689a",
+      "bytes": 5003534,
+      "rows": 20206,
+      "source": "BASE 2024+2025, SAME_AS clusters simulated by NIF: groups of a company's spellings pooled (contracts, spellings); lookalikes found under every spelling a group holds; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/v2/base-pt-pooled-v2.jsonl.gz"
+    },
+    {
+      "file": "graph-pooled-v2.jsonl.gz",
+      "sha256": "f0212a28fe554e2f5ada2606ddc1568ca2f364cec4421c88ec6acb5d8f962b1e",
+      "bytes": 4991066,
+      "rows": 33642,
+      "source": "fontem-shared Neo4j: graph-v1's VAT/LEI pairs re-read as SAME_AS clusters (ml/cluster.py), plus asserted clusters split in two (training only)",
+      "object": "s3://ml-datasets/company-match/v2/graph-pooled-v2.jsonl.gz"
+    },
+    {
+      "file": "graph-split-v1.jsonl.gz",
+      "sha256": "0370444d2572c9976860726681943bbf82cab2ae5dd57443ed23691e302a40d6",
+      "bytes": 2056063,
+      "rows": 6074,
+      "source": "fontem-shared Neo4j TED suppliers with >= 4 contracts, contracts split in two and one name varied; synthetic positives, training only",
+      "object": "s3://ml-datasets/company-match/v2/graph-split-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

@@ -33,6 +33,11 @@ SOURCES = {
                          "company's contracts split in two; labels = same NIF",
     "graph-same-name": "fontem-shared Neo4j, identical name_clean + country; labels = canonical "
                        "VAT / LEI, plus synthetic split positives",
+    "base-pt-pooled": "BASE 2024+2025, SAME_AS clusters simulated by NIF: groups of a company's "
+                      "spellings pooled (contracts, spellings); lookalikes found under every "
+                      "spelling a group holds; labels = same NIF",
+    "graph-pooled": "fontem-shared Neo4j: graph-v1's VAT/LEI pairs re-read as SAME_AS clusters "
+                    "(ml/cluster.py), plus asserted clusters split in two (training only)",
     "same-name": "fontem-prod Neo4j (read-only, gmr_id prefix pages) + BASE 2020-2026: names "
                  "that fold to one string; labels = VAT (check digits, > 2 edits apart) / LEI / "
                  "register number / NIF, plus synthetic split positives; population features "

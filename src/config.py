@@ -112,6 +112,13 @@ class Settings(BaseSettings):
     # Most recent contracts read per company. Must match what the training
     # profiles used (ml/build_*.py MAX_CONTRACTS), or the features drift.
     ml_match_max_contracts: int = 200
+    # Cluster-aware matching (model v2, ml/cluster.py): each side read as its
+    # SAME_AS cluster -- pooled spellings, contracts and identifiers -- and
+    # identifiers checked across both clusters. Off: v1 on single nodes.
+    # Separate from ml_match_enabled so an image carrying v2 changes nothing
+    # until an environment opts in.
+    ml_match_pooling: bool = False
+    ml_match_v2_model_path: str = ""
     # Learned same-name matching (rules/company/ml_same_name.py): the pairs
     # ml_match abstains on, two names that fold to one string. Off unless an
     # environment turns it on, as above. Empty path = the shipped model.
