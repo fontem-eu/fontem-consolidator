@@ -18,7 +18,7 @@ thresholds.
 usage: python -m ml.experiments.cluster_pooling contratos2024.zip contratos2025.zip
 """
 # A one-off study: report tables are wide f-strings; main() walks the steps in order.
-# pylint: disable=line-too-long,too-many-locals
+# pylint: disable=line-too-long,too-many-locals,too-many-branches,too-many-statements
 
 import collections
 import random
@@ -74,7 +74,7 @@ def main() -> None:
         nif = a[0]
         name_ab = raw[a]
         cluster_names = [raw[a], raw[c]]
-        best = max(cluster_names, key=lambda n: fuzz.token_set_ratio(fold(n), fold(raw[b])))
+        best = max(cluster_names, key=lambda n, nb=raw[b]: fuzz.token_set_ratio(fold(n), fold(nb)))
         pa, pac = profile(mentions, [a], buyer_contracts, name_ab), profile(mentions, [a, c], buyer_contracts, best)
         pb = profile(mentions, [b], buyer_contracts, raw[b])
 
