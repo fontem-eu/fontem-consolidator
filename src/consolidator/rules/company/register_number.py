@@ -150,7 +150,7 @@ _JOINT_BID_PREFIXES = frozenset({"ps", "sm", "am", "thv", "tm", "rti", "rtc", "a
 #: ("Rauta-Tomi Oy / K-Rauta Kouvola"), and so does a bilingual form
 #: ("Bayer SA/NV", "Avanade Belgium SPRL/BVBA"): a part that is only a
 #: legal form names no firm.
-_LIST_SEPARATOR = re.compile(r"\s*[/+]\s*")
+_LIST_SEPARATOR = re.compile(r"[/+]")
 
 #: Legal forms counted in one name: two joined by a conjunction make it two
 #: firms (`SIA X un SIA Y`); two alone are one firm's ("SIA "Skonto Plan Ltd"").
