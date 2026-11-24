@@ -143,6 +143,11 @@ spolecniku zastoupena zastoupeny toimittajat
 #: Vincent Piront's VAT.
 _JOINT_BID_PREFIXES = frozenset({"ps", "sm", "am", "thv", "tm", "rti", "rtc", "ati"})
 
+#: What a joint bid's name lists its members with, after the form: "SM
+#: Balteau - Galère", "TM BAM INTERBUILD - GROVEN +". Without one the name
+#: is a firm's own ("SM Base, SIA" -- prod, 2026-11-24).
+_MEMBER_SEPARATORS = frozenset("-\u2013\u2014/+&")
+
 #: Separators that list several suppliers in one name: a semicolon always
 #: ("KPMG & ASSOCIADOS ...; GCI, Gestores ..."), a slash or plus between two
 #: names that each carry a legal form ("Rovafysio Oy / Lapin
@@ -211,6 +216,13 @@ def names_close(a: dict, b: dict) -> bool:
                for x in _names(a) for y in _names(b))
 
 
+def _joint_bid_form(tokens: list[str], name: str) -> bool:
+    """A joint-bid form first (SM, THV, PS ...), then its members listed."""
+    return (bool(tokens) and tokens[0] in _JOINT_BID_PREFIXES and len(tokens) > 2
+            and (any(ch in _MEMBER_SEPARATORS for ch in name)
+                 or bool(_CONJUNCTIONS.intersection(tokens[1:]))))
+
+
 def looks_like_consortium(props: dict) -> bool:
     """A joint bid's name: a consortium word, a joint-bid form as its first
     word, two legal forms joined by a conjunction, or several suppliers
@@ -218,7 +230,7 @@ def looks_like_consortium(props: dict) -> bool:
     name = props.get("name") or ""
     tokens = fold(name).split()
     return (bool(_CONSORTIUM_WORDS.intersection(tokens))
-            or (bool(tokens) and tokens[0] in _JOINT_BID_PREFIXES and len(tokens) > 2)
+            or _joint_bid_form(tokens, name)
             or _conjunction_between_forms(tokens)
             or ";" in name
             or sum(_names_a_firm(part) for part in _LIST_SEPARATOR.split(name)) >= 2)
