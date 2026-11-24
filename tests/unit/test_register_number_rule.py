@@ -233,6 +233,8 @@ async def test_an_lei_record_does_not_take_a_number_another_lei_carries():
     "Ernst & Young Advisory SAS",
     "Oy Paulig Finland Ab",                     # two forms, one bilingual firm
     "M&S Åstrand Oy/K-rauta Vantaanportti",
+    'SM Base, SIA',                             # a firm called "SM Base"
+    'PS "Būvnieks"',                            # one registered partnership
     "Bayer SA/NV",                              # a bilingual legal form
     "Avanade Belgium SPRL/BVBA",
     "Kick and Rush SA/NV",                      # the "and" is the firm's name
