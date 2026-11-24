@@ -94,3 +94,33 @@ GDS similarity 0 (GDS is not loaded in shared, and the sweep excludes it).
 | exact name+country | Not yet: same reason; it is the only recall on same-name pairs today |
 | GDS node similarity | Inert in shared; candidate for removal on its own merits |
 | authority rules, Wikidata | Out of scope: other entity types / tasks |
+
+## 4. Do SAME_AS clusters make the next match easier? (`cluster_pooling.py`, 2026-11-24)
+
+**Today, no rule reads a cluster.** Every rule scores one node against one node:
+`entities.load` reads the node, the model's profile reads that node's own
+contracts, `find_conflict` compares the two nodes' own identifiers. Only the
+demotion and retraction jobs traverse `:SAME_AS`.
+
+**What clusters hold in prod** (4 gmr_id prefix pages, read-only; 881,380
+`:SAME_AS` edges in all): of 6,346 clustered nodes, the median node has 1
+contract and its cluster 9; 268 of 983 nodes with no contracts sit in a cluster
+that has some. 147 (2.3%) sit in a cluster with two LEIs and 363 (5.7%) with two
+valid VATs — typos that pass the check digits (Bayer Hispania ESB08093013 /
+ESB08193013) and what look like different firms joined transitively (a 24-node
+"ANMAR Spółka z o.o." cluster with two NIPs). A pairwise check cannot see either.
+
+**Pooling, BASE 2024+2025** (2,455 NIFs spelled 3+ ways; two spellings taken as
+linked, the third scored; lookalikes of other NIFs retrieved under every spelling
+the cluster holds; the shipped model unchanged):
+
+| | same company found | asserted | different company proposed |
+|---|---|---|---|
+| single node (today) | 40.1% | 8.1% | 3 of 341 |
+| pooled cluster | 44.5% | 9.3% | 5 of 581 |
+
+A modest gain on BASE, where every spelling already has contracts; in prod the
+larger effect is nodes without contracts gaining their cluster's (name-only →
+context regime: 1.4% → 16% at FP0, 25% → 56% at FP0.1). Pool only links that
+cleared FP0 or an identifier, and check identifiers across both clusters before
+asserting, or one wrong link pulls the next ones with it.
