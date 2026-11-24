@@ -190,3 +190,13 @@ def test_shipped_v2_is_the_released_one():
     assert files[V2_PATH.name]["sha256"] == hashlib.sha256(V2_PATH.read_bytes()).hexdigest()
     for dataset in ml_model.load(V2_PATH).meta["training"]["datasets"]:
         assert files[dataset["file"]]["sha256"] == dataset["sha256"]
+
+
+def test_both_comparisons_put_the_closest_spelling_beside_the_own_one():
+    from src.consolidator.ml.features import (  # pylint: disable=import-outside-toplevel
+        CLOSEST_FEATURES, FEATURES_V3, pair_features_v3)
+    cluster = Profile("Afry Infrastructure", names=("Afry Infrastructure", "ÅF Infrastructure AB"),
+                      members=2)
+    x = dict(zip(FEATURES_V3, pair_features_v3(cluster, Profile("ÅF-Infrastructure AB"))))
+    assert len(FEATURES_V3) == len(FEATURES_V2) + len(CLOSEST_FEATURES)
+    assert x["best_n_tset"] > x["n_tset"]  # the closest spelling is ÅF's, not Afry's

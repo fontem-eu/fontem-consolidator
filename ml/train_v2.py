@@ -37,7 +37,8 @@ from rapidfuzz.distance import Levenshtein
 from ml.train import (CANDIDATE_FPR, FOLDS, MIN_TOKEN_SET, PARAMS, cross_fold_check, export_trees,
                       fit, out_of_fold, sha256, summary, thresholds)
 from ml.vat_check import real_vat
-from src.consolidator.ml.features import FEATURES_V2, in_domain_v2, pair_features_v2
+from src.consolidator.ml.features import (FEATURES_V2, FEATURES_V3, in_domain_v2,
+                                          pair_features_v2, pair_features_v3)
 from src.consolidator.ml.model import FORMAT
 from src.consolidator.ml.profile import Profile
 
@@ -46,7 +47,20 @@ UNREPORTED = {"synthetic", "asserted"}
 #   CLOSEST: judge names on the closest spellings of the two clusters (True)
 #            or on each node's own spelling (False);
 #   SPLIT:   calibrate pooled pairs separately (True) or with single ones (False).
-OPTIONS = {"closest": True, "split": True}
+OPTIONS = {"closest": True, "split": True, "both": False}
+
+
+def featurize(a: Profile, b: Profile) -> list[float]:
+    """The feature vector of the variant in OPTIONS."""
+    if OPTIONS["both"]:
+        return pair_features_v3(a, b)
+    return pair_features_v2(a, b, OPTIONS["closest"])
+
+
+def in_domain(a: Profile, b: Profile) -> bool:
+    """With both comparisons the domain is the closest spellings': a candidate
+    near some spelling of a cluster is scored even if far from the node's own."""
+    return in_domain_v2(a, b, MIN_TOKEN_SET, OPTIONS["closest"] or OPTIONS["both"])
 REGIMES = ("context", "name_only", "context_pooled", "name_only_pooled")
 
 
@@ -68,7 +82,7 @@ def load(paths: list[str], rng: random.Random):  # pylint: disable=too-many-loca
                 if r["basis"] == "vat" and r["label"] == 0 and not vat_label_ok(a, b):
                     outside["vat_label_dropped"] += 1
                     continue
-                if not in_domain_v2(a, b, MIN_TOKEN_SET, OPTIONS["closest"]):
+                if not in_domain(a, b):
                     outside["positives" if r["label"] else "negatives"] += 1
                     continue
                 if r.get("pooling") == "single" and r["source"] == "base-pt":
@@ -79,15 +93,14 @@ def load(paths: list[str], rng: random.Random):  # pylint: disable=too-many-loca
                         "fold": int(hashlib.sha1(r["a"]["ref"].encode()).hexdigest(), 16) % FOLDS}
                 both = a.has_context and b.has_context
                 suffix = "_pooled" if pooling == "pooled" and OPTIONS["split"] else ""
-                closest = OPTIONS["closest"]
-                rows.append({**base, "x": pair_features_v2(a, b, closest), "masked": False,
+                rows.append({**base, "x": featurize(a, b), "masked": False,
                              "regime": ("context" if both else "name_only") + suffix})
                 if both:
                     if rng.random() < 0.5:
                         a2, b2 = a.without_context(), b
                     else:
                         a2, b2 = a, b.without_context()
-                    rows.append({**base, "x": pair_features_v2(a2, b2, closest), "masked": True,
+                    rows.append({**base, "x": featurize(a2, b2), "masked": True,
                                  "regime": "name_only" + suffix})
     return rows, outside
 
@@ -113,10 +126,13 @@ def report(rows: list[dict], scores: np.ndarray):
 
 
 def parse_options(argv: list[str]) -> list[str]:
-    """--own-spelling / --joint-calibration set OPTIONS; the rest are returned."""
+    """--own-spelling / --joint-calibration / --both-names set OPTIONS; the rest
+    are returned."""
     OPTIONS["closest"] = "--own-spelling" not in argv
     OPTIONS["split"] = "--joint-calibration" not in argv
-    return [a for a in argv if a not in ("--own-spelling", "--joint-calibration")]
+    OPTIONS["both"] = "--both-names" in argv
+    flags = ("--own-spelling", "--joint-calibration", "--both-names", "--search-all")
+    return [a for a in argv if a not in flags]
 
 
 def main() -> None:
@@ -129,14 +145,16 @@ def main() -> None:
     metrics["outside_domain"] = outside
     clf = fit(rows)
     model = {
-        "format": FORMAT, "name": "company-match", "version": "2", "features": FEATURES_V2,
+        "format": FORMAT, "name": "company-match", "version": "3" if OPTIONS["both"] else "2",
+        "features": FEATURES_V3 if OPTIONS["both"] else FEATURES_V2,
         "baseline": float(np.ravel(clf._baseline_prediction)[0]),  # pylint: disable=protected-access
         "trees": export_trees(clf), "thresholds": th, "domain": {"min_token_set": MIN_TOKEN_SET},
         "training": {"datasets": [{"file": p.rsplit("/", 1)[-1], "sha256": sha256(p)}
                                   for p in datasets],
                      "rows": len(rows), "folds": FOLDS, "scikit_learn": sklearn.__version__,
                      "params": PARAMS, "candidate_fpr": CANDIDATE_FPR, "pooling": True,
-                     "spelling": "closest" if OPTIONS["closest"] else "own",
+                     "spelling": ("both" if OPTIONS["both"]
+                                  else "closest" if OPTIONS["closest"] else "own"),
                      "calibration": "split" if OPTIONS["split"] else "joint"},
         "metrics": metrics,
     }
