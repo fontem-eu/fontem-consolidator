@@ -42,18 +42,34 @@ class Profile:  # pylint: disable=too-many-instance-attributes
     years: dict[str, int] = field(default_factory=dict)
     value_median: float | None = None
     contracts: int = 0
+    # A SAME_AS cluster read as one company (load_cluster_profiles): every
+    # spelling its members carry, how many members, and their identifiers
+    # (canonical, by type). A single node is a cluster of one.
+    names: tuple[str, ...] = ()
+    members: int = 1
+    identifiers: dict[str, list[str]] = field(default_factory=dict)
+    member_ids: tuple[str, ...] = ()
 
     @property
     def has_context(self) -> bool:
         """Does this company have any contracts to compare?"""
         return self.contracts > 0
 
+    @property
+    def spellings(self) -> tuple[str, ...]:
+        """Every name this company is known by; the node's own first."""
+        return self.names or (self.name,)
+
     def to_json(self) -> dict:
-        return {
+        out = {
             "name": self.name, "country": self.country, "buyers": self.buyers,
             "buyer_contracts": self.buyer_contracts, "nuts": self.nuts, "cpv": self.cpv,
             "years": self.years, "value_median": self.value_median, "contracts": self.contracts,
         }
+        if self.names or self.members != 1 or self.identifiers:
+            out.update(names=list(self.names), members=self.members, identifiers=self.identifiers,
+                       member_ids=list(self.member_ids))
+        return out
 
     @classmethod
     def from_json(cls, data: dict) -> Profile:
@@ -62,11 +78,16 @@ class Profile:  # pylint: disable=too-many-instance-attributes
             buyers=data.get("buyers") or {}, buyer_contracts=data.get("buyer_contracts") or {},
             nuts=data.get("nuts") or {}, cpv=data.get("cpv") or {}, years=data.get("years") or {},
             value_median=data.get("value_median"), contracts=data.get("contracts") or 0,
+            names=tuple(data.get("names") or ()), members=data.get("members") or 1,
+            identifiers=data.get("identifiers") or {},
+            member_ids=tuple(data.get("member_ids") or ()),
         )
 
     def without_context(self) -> Profile:
         """The same company as a source without contracts (GLEIF) would show it."""
-        return Profile(name=self.name, country=self.country)
+        return Profile(name=self.name, country=self.country, names=self.names,
+                       members=self.members, identifiers=self.identifiers,
+                       member_ids=self.member_ids)
 
 
 def from_contracts(name: str, country: str | None, contracts: list[dict]) -> Profile:

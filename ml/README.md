@@ -130,6 +130,65 @@ rules engine on the same labelled pairs, the same-country-same-name question
 borne by one registered company settles), and a rule-by-rule redundancy
 verdict.
 
+# company-match v2 — SAME_AS clusters pooled (2026-11-24)
+
+Same rule (`ml_company_match`), switched by `CONSOLIDATOR_ML_MATCH_POOLING` /
+chart `mlMatchPooling` (default off: v1 on single nodes). With it on:
+
+- each side is read as its SAME_AS cluster (`src/consolidator/ml/cluster.py`:
+  apoc.path.subgraphNodes over :SAME_AS between companies, 3 hops, at most 50
+  members, the 200 most recent contracts of the union, every member's
+  identifiers);
+- members of the entity's cluster are never candidates;
+- identifiers are checked across both clusters (`cluster_conflict`, the tiers of
+  `find_conflict`): LEI X anywhere in one cluster and LEI Y anywhere in the
+  other is two companies, and SAME_AS is transitive;
+- names are judged on each node's own spelling and the cluster is searched
+  under it; contracts, identifiers and cluster sizes are pooled.
+  Features: `FEATURES_V2` = v1's + members / spellings (min, max).
+
+**Why the node's own spelling.** The first v2 judged names on the closest pair
+of spellings across both clusters and searched under all of them. Calibrated
+honestly — pooled pairs on pooled negatives — it found fewer duplicates than
+v1 (30.4% vs 39.8%, head-to-head below): a cluster meeting each lookalike with
+its best spelling makes non-matches score higher, and the threshold climbs over
+true matches. Pooling what a cluster knows (contracts, identifiers) without
+inflating name similarity keeps the gain; single and pooled pairs then share one
+calibration per regime.
+
+**Data** (`ml/releases/company-match-v2.json`, MinIO `s3://ml-datasets/company-match/v2/`):
+v1's BASE and synthetic files, `base-pt-pooled-v2` (BASE spellings grouped by NIF
+into simulated clusters; lookalikes found under every spelling a group holds)
+and `graph-pooled-v2` (graph pairs re-read as clusters, plus 2,432 asserted
+clusters split in two, training only). VAT negatives need real VATs more than
+two edits apart (`ml/vat_check.py`).
+
+**Out-of-fold** (real pairs; `ml.train_v2 --own-spelling --joint-calibration`):
+
+| regime | positives | negatives | recall @FP0 | @FP0.1 | cross-fold FP @auto |
+|---|---|---|---|---|---|
+| context | 8,930 | 22,068 | 12.0% | 57.8% | 1 |
+| name_only | 8,930 | 46,227 | 5.0% | 27.8% | 1 |
+
+**Head-to-head** (`ml/experiments/pooling_v2.py`): 2,455 BASE companies spelled
+3+ ways, two spellings linked, the third the candidate; both models retrained
+without the company's fold, each at its own thresholds.
+
+| model / what it sees | found | asserted | false assert | false proposal (of 362) |
+|---|---|---|---|---|
+| v1 / one node (today) | 39.8% | 9.0% | 0 | 6 |
+| v2 / the same node | 42.9% | 6.3% | 1* | 5 |
+| **v2 / its SAME_AS cluster** | **45.1%** | 8.3% | 1* | 5 |
+| v1 / a node with no contracts | 17.5% | 1.2% | 0 | 5 |
+| **v2 / its cluster (which has some)** | **38.8%** | **7.3%** | 1* | 5 |
+
+\* "MOP - Multimedia Outdoors Portugal - Publicidade, S.A." / "MOP - Multimédia
+Outdoors Portugal - Publicidade, SA" under two NIFs — one firm with a mistyped
+NIF (Portugal's register keeps names unique): a label error, not a false match.
+
+The closest-spelling variant on the same cases: cluster 30.4% found / 6.2%
+asserted.
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to

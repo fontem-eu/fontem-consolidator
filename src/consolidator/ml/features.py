@@ -225,3 +225,46 @@ def _context_features(a: Profile, b: Profile) -> list[float]:
 def pair_features(a: Profile, b: Profile) -> list[float]:
     """The model's input for one pair, in FEATURES order."""
     return _name_features(a.name, b.name) + _context_features(a, b)
+
+
+# ── Cluster-aware features (model v2) ─────────────────────────────────────────
+# A pooled Profile (ml/cluster.py) carries every spelling of its SAME_AS
+# cluster. The name features are computed on the closest pair of spellings --
+# the one a reviewer would compare -- and four features say how much pooling
+# there is, so the model can weigh a 30-member cluster's contracts differently
+# from a lone node's.
+CLUSTER_FEATURES = ["members_min", "members_max", "names_min", "names_max"]
+FEATURES_V2 = NAME_FEATURES + FORM_FEATURES + CONTEXT_FEATURES + CLUSTER_FEATURES
+# More spellings than this add nothing but cost: keep the node's own first.
+MAX_SPELLINGS = 8
+
+
+def best_names(a: Profile, b: Profile) -> tuple[str, str]:
+    """The closest pair of spellings across two companies: highest token-set
+    ratio, then highest plain ratio."""
+    pairs = ((x, y) for x in a.spellings[:MAX_SPELLINGS] for y in b.spellings[:MAX_SPELLINGS])
+    return max(pairs, key=lambda p: (fuzz.token_set_ratio(fold(p[0]), fold(p[1])),
+                                     fuzz.ratio(fold(p[0]), fold(p[1]))))
+
+
+def compared_names(a: Profile, b: Profile, closest: bool) -> tuple[str, str]:
+    """The two spellings a pair is judged on: the closest across both
+    clusters, or each node's own."""
+    return best_names(a, b) if closest else (a.name, b.name)
+
+
+def in_domain_v2(a: Profile, b: Profile, min_token_set: float, closest: bool = True) -> bool:
+    """v2's domain on the compared spellings: similar (token-set >= the bar the
+    negatives were drawn at) but not the same name (the same-name case)."""
+    x, y = compared_names(a, b, closest)
+    return not same_name(x, y) and token_set(x, y) >= min_token_set
+
+
+def pair_features_v2(a: Profile, b: Profile, closest: bool = True) -> list[float]:
+    """The v2 model's input for one pair of (possibly pooled) companies."""
+    x, y = compared_names(a, b, closest)
+    sizes = sorted((a.members, b.members))
+    names = sorted((len(a.spellings), len(b.spellings)))
+    return (_name_features(x, y) + _context_features(a, b)
+            + [math.log1p(sizes[0]), math.log1p(sizes[1]),
+               math.log1p(names[0]), math.log1p(names[1])])

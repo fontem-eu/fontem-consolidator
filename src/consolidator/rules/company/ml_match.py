@@ -30,15 +30,41 @@ Off unless settings.ml_match_enabled: prod renders this chart from main.
 
 from src.config import settings
 from src.consolidator.ml import model as ml_model
-from src.consolidator.ml.features import pair_features, same_name, token_set
+from src.consolidator.ml.cluster import cluster_conflict, load_cluster_profiles
+from src.consolidator.ml.features import (in_domain_v2, pair_features, pair_features_v2,
+                                          same_name, token_set)
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 from src.consolidator.rules.company.fuzzy import _lucene_sanitize
 from src.consolidator.rules.conflict import find_conflict
 
 
+V2_PATH = ml_model.DEFAULT_PATH.with_name("company_match_v2.json")
+# A cluster is searched under this many of its spellings, its own first.
+SEARCH_SPELLINGS = 3
+
+
 def _model() -> ml_model.TreeModel:
+    if settings.ml_match_pooling:
+        return ml_model.cached(settings.ml_match_v2_model_path or str(V2_PATH))
     return ml_model.cached(settings.ml_match_model_path or str(ml_model.DEFAULT_PATH))
+
+
+def _regime(mine: Profile, theirs: Profile, split_pooled: bool) -> str:
+    regime = "context" if mine.has_context and theirs.has_context else "name_only"
+    if split_pooled and (mine.members > 1 or theirs.members > 1):
+        regime += "_pooled"
+    return regime
+
+
+def _variant(model: ml_model.TreeModel) -> tuple[bool, bool]:
+    """(closest, split) as the model was trained: names judged on the closest
+    spellings of two clusters or on each node's own; pooled pairs calibrated
+    apart or with single ones. Read from the model file, so the rule and the
+    weights cannot disagree."""
+    training = model.meta.get("training", {})
+    closest = training.get("spelling", "closest") == "closest"
+    return closest, training.get("calibration", "split") == "split"
 
 
 class MlCompanyMatch(Rule):
@@ -61,12 +87,12 @@ class MlCompanyMatch(Rule):
         _model()  # a missing or unreadable model fails here, where the engine logs and skips
         return bool(entity.properties.get("name")) and bool(entity.properties.get("country"))
 
-    async def _search(self, entity: Entity) -> list[dict]:
+    async def _search(self, entity: Entity, name: str | None = None) -> list[dict]:
         # Imported lazily so unit tests patching the module-level
         # `get_driver` see the patched callable.
         from src.consolidator.neo4j.client import get_driver  # pylint: disable=import-outside-toplevel
         # Lower case: Lucene reads upper-case AND / OR / NOT as operators.
-        text = _lucene_sanitize(entity.properties["name"]).lower()
+        text = _lucene_sanitize(name or entity.properties["name"]).lower()
         if not text:
             return []
         driver = await get_driver()
@@ -85,6 +111,8 @@ class MlCompanyMatch(Rule):
             return [dict(record["node"]) async for record in result]
 
     async def find_candidates(self, entity: Entity) -> list[Candidate]:
+        if settings.ml_match_pooling:
+            return await self._pooled_candidates(entity)
         model = _model()
         name = entity.properties["name"]
         hits = [
@@ -113,6 +141,56 @@ class MlCompanyMatch(Rule):
             ))
         return out
 
+    async def _pooled_candidates(self, entity: Entity) -> list[Candidate]:
+        """v2: each side read as its SAME_AS cluster (ml/cluster.py); members of
+        it are never candidates; identifiers are checked across both clusters."""
+        from src.consolidator.neo4j.client import get_driver  # pylint: disable=import-outside-toplevel
+        model = _model()
+        driver = await get_driver()
+        mine = (await load_cluster_profiles(driver, None, [entity.id],
+                                            max_contracts=settings.ml_match_max_contracts)
+                ).get(entity.id) or Profile(name=entity.properties["name"],
+                                            country=entity.properties["country"])
+        hits = await self._cluster_hits(entity, mine, model)
+        if not hits:
+            return []
+        theirs_by_id = await load_cluster_profiles(driver, None, list(hits),
+                                                   max_contracts=settings.ml_match_max_contracts)
+        scored = (self._score_pooled(entity, mine, hit, theirs_by_id.get(hit[0]), model)
+                  for hit in hits.items())
+        return [c for c in scored if c is not None]
+
+    async def _cluster_hits(self, entity: Entity, mine: Profile, model) -> dict[str, dict]:
+        """Fulltext hits for the cluster, in the model's domain, not members of it.
+        A cluster judged on its own spelling is searched under it alone."""
+        closest, _ = _variant(model)
+        hits: dict[str, dict] = {}
+        for spelling in mine.spellings[:SEARCH_SPELLINGS if closest else 1]:
+            for props in await self._search(entity, spelling):
+                gid = props.get("gmr_id")
+                if not gid or not props.get("name") or gid in mine.member_ids or gid in hits:
+                    continue
+                if in_domain_v2(mine, Profile(props["name"]), model.min_token_set, closest):
+                    hits[gid] = props
+        return hits
+
+    @staticmethod
+    def _score_pooled(entity: Entity, mine: Profile, hit: tuple[str, dict],
+                      theirs: Profile | None, model) -> Candidate | None:
+        gid, props = hit
+        closest, split = _variant(model)
+        if theirs is None or entity.id in theirs.member_ids \
+                or not in_domain_v2(mine, theirs, model.min_token_set, closest):
+            return None
+        conflict = cluster_conflict(mine, theirs)
+        return Candidate(
+            entity=Entity("Company", gid, props),
+            context={"ml_probability": model.probability(pair_features_v2(mine, theirs, closest)),
+                     "ml_regime": _regime(mine, theirs, split),
+                     "ml_cluster_sizes": [mine.members, theirs.members],
+                     "ml_cluster_conflict": conflict[0] if conflict else None},
+        )
+
     async def resolve(self, entity: Entity, candidate: Candidate) -> Decision:
         model = _model()
         p = float(candidate.context["ml_probability"])
@@ -120,9 +198,16 @@ class MlCompanyMatch(Rule):
         th = model.thresholds[regime]
         details = {"ml_probability": p, "ml_regime": regime,
                    "ml_model": f"{model.name}/{model.version}"}
+        if candidate.context.get("ml_cluster_sizes"):
+            details["ml_cluster_sizes"] = candidate.context["ml_cluster_sizes"]
         action = "noop"
         if find_conflict(entity, candidate) is not None:
             details["skipped"] = "hard_id_conflict"
+        elif candidate.context.get("ml_cluster_conflict"):
+            # Different identifiers somewhere in the two clusters: SAME_AS is
+            # transitive, so asserting this pair would join two companies.
+            details["skipped"] = "cluster_id_conflict"
+            details["conflicting_property"] = candidate.context["ml_cluster_conflict"]
         elif p > th.auto:
             action = "merge"
             details["ml_threshold"] = th.auto
