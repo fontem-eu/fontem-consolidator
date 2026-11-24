@@ -35,13 +35,19 @@ It merges only when nothing says otherwise:
   either side;
 - a joint bid's name (a consortium word, or two legal forms): a flag;
 - two names that share no word (legal forms and generic words aside, a
-  GLEIF record's other names included): a flag. A register number is
+  GLEIF record's other names included): a flag;
+- on the VAT lane, whose number a buyer typed in, names that are not close
+  (token-set ratio under VAT_NAME_CLOSENESS against any other name): a
+  flag -- a group sibling's VAT keeps the brand. A register number is
   forever one person's, so this is most often a rename ("Lattelecom" is
   "Tet" since 2019) -- but TED's VATs are typed in by buyers, and a VAT
   copied from the wrong supplier looks exactly like a rename. Review it.
 """
 
+import re
+
 from neo4j import AsyncDriver
+from rapidfuzz import fuzz
 
 from src.consolidator import identifiers
 from src.consolidator.ml.features import fold, parse
@@ -64,13 +70,22 @@ _ISO3_BY_VAT_PREFIX = {prefix: iso3 for iso3, prefix in identifiers.ISO3_TO_VAT_
 #: pairs nothing will merge on its own.
 REVIEW_CONFIDENCE = 0.95
 
+#: How close (token-set ratio of the names' cores, any name against any
+#: other) a typed-in VAT's name must be to the register's. A buyer who
+#: types a group sibling's VAT keeps the brand: "Lonza Sales AG" carried
+#: LONZA VERVIERS' Belgian VAT, "SRV Rakennus Oy" its parent SRV Yhtiöt
+#: Oyj's (prod, 2026-11-24). 99 of 832 VAT-lane merges fell below 80 there,
+#: most of them renames GLEIF records no former name for; those go to
+#: review rather than merge.
+VAT_NAME_CLOSENESS = 80
+
 #: Words too common in company names to say two names are one firm's.
 _GENERIC_WORDS = frozenset("""
 group grupa grupe grupp holding holdings international services service
 company trading consulting solutions systems management invest investments
 capital partners europe european baltic baltics nordic latvia latvija
 latvijas lietuva eesti estonia polska poland ceska czech slovakia slovensko
-france belgium belgie finland suomi sverige sweden portugal
+france belgium belgie finland suomi sverige sweden portugal spol
 """.split())
 
 _BY_NUMBER = """
@@ -115,11 +130,34 @@ _CONSORTIUM_WORDS = frozenset("""
 consortium konsortium konsorcijs konsorciumas konsorcjum konsorcium konsorcio
 consorzio consorcio consorci groupement arge ute sdruzeni zdruzenie
 biedrs biedri lideris partneris pilnsabiedriba personalsabiedriba
+momentanee tijdelijke combinatie arbeitsgemeinschaft bietergemeinschaft
+raggruppamento agrupamento agrupacion temporanea temporaneo asocierea
+spolecniku zastoupena zastoupeny toimittajat
 """.split())
+
+#: First words that name a joint bid's form: a Latvian partnership (PS), a
+#: Belgian société / association momentanée (SM, AM), tijdelijke
+#: handelsvennootschap (THV) or tijdelijke maatschap (TM), an Italian
+#: raggruppamento / associazione temporanea (RTI, RTC, ATI).
+#: Prod, 2026-11-24: "SM VINCENT PIRONT - HD SYSTEMS - BESIX - WUST" carried
+#: Vincent Piront's VAT.
+_JOINT_BID_PREFIXES = frozenset({"ps", "sm", "am", "thv", "tm", "rti", "rtc", "ati"})
+
+#: Separators that list several suppliers in one name: a semicolon always
+#: ("KPMG & ASSOCIADOS ...; GCI, Gestores ..."), a slash or plus between two
+#: names that each carry a legal form ("Rovafysio Oy / Lapin
+#: Liikuntaklinikka Oy"). A slash before a trading name stays one firm
+#: ("Rauta-Tomi Oy / K-Rauta Kouvola"), and so does a bilingual form
+#: ("Bayer SA/NV", "Avanade Belgium SPRL/BVBA"): a part that is only a
+#: legal form names no firm.
+_LIST_SEPARATOR = re.compile(r"[/+]")
 
 #: Legal forms counted in one name: two joined by a conjunction make it two
 #: firms (`SIA X un SIA Y`); two alone are one firm's ("SIA "Skonto Plan Ltd"").
-_FORM_WORDS = frozenset("sia as uab ab oy gmbh sro spzoo srl bv nv ltd".split())
+_FORM_WORDS = frozenset("""
+sia as uab ab oy oyj ky gmbh ag sro spzoo srl sa sas sarl sprl bv bvba nv cvba
+ltd lda kft spa aps
+""".split())
 _CONJUNCTIONS = frozenset("un and und et ir ja och og en y e i a".split())
 
 
@@ -147,15 +185,43 @@ def names_share_a_word(a: dict, b: dict) -> bool:
     return bool(_words(a) & _words(b))
 
 
+def _names_a_firm(part: str) -> bool:
+    """A listed part with a legal form and a word of its own."""
+    tokens = fold(part).split()
+    return (any(t in _FORM_WORDS for t in tokens)
+            and any(t not in _FORM_WORDS for t in tokens))
+
+
+def _conjunction_between_forms(tokens: list[str]) -> bool:
+    """`SIA X un SIA Y`: a conjunction after one legal form and before
+    another -- not "Kick and Rush SA/NV", whose "and" is the firm's name."""
+    forms = [i for i, t in enumerate(tokens) if t in _FORM_WORDS]
+    return len(forms) >= 2 and any(
+        t in _CONJUNCTIONS for t in tokens[forms[0] + 1:forms[-1]])
+
+
+def _core(name: str) -> str:
+    return " ".join(parse(name)[1])
+
+
+def names_close(a: dict, b: dict) -> bool:
+    """Some name of `a` and some name of `b` (other names included) are
+    close by token-set ratio once legal forms are set aside."""
+    return any(fuzz.token_set_ratio(_core(x), _core(y)) >= VAT_NAME_CLOSENESS
+               for x in _names(a) for y in _names(b))
+
+
 def looks_like_consortium(props: dict) -> bool:
-    """A joint bid's name: a consortium word, a Latvian partnership (PS),
-    or two legal forms joined by a conjunction."""
+    """A joint bid's name: a consortium word, a joint-bid form as its first
+    word, two legal forms joined by a conjunction, or several suppliers
+    listed (a semicolon; a slash or plus between names with legal forms)."""
     name = props.get("name") or ""
     tokens = fold(name).split()
     return (bool(_CONSORTIUM_WORDS.intersection(tokens))
-            or (tokens[:1] == ["ps"] and len(tokens) > 2)
-            or (sum(t in _FORM_WORDS for t in tokens) >= 2
-                and bool(_CONJUNCTIONS.intersection(tokens))))
+            or (bool(tokens) and tokens[0] in _JOINT_BID_PREFIXES and len(tokens) > 2)
+            or _conjunction_between_forms(tokens)
+            or ";" in name
+            or sum(_names_a_firm(part) for part in _LIST_SEPARATOR.split(name)) >= 2)
 
 
 def _excluded(props: dict) -> str | None:
@@ -177,6 +243,23 @@ def _left_alone(a: dict, b: dict) -> str | None:
     return None
 
 
+def _hold(a: dict, b: dict, why: str, leis: int) -> dict | None:
+    """Why a pair the register links goes to review rather than merging."""
+    if leis > 1:
+        # From either side: the LEI record that meets a register company
+        # must not merge it when another LEI carries the number too, or the
+        # register company joins two LEIs into one cluster.
+        return {"ambiguous": "number_on_several_leis"}
+    if looks_like_consortium(a) or looks_like_consortium(b):
+        return {"consortium": True}
+    if not names_share_a_word(a, b):
+        return {"names_differ": True}
+    if why == "vat_embeds_register" and not names_close(a, b):
+        # A VAT a buyer typed in: only a close name vouches for it.
+        return {"names_differ": True, "typed_vat": True}
+    return None
+
+
 def _verdict(a: dict, b: dict, why: str | None, leis: int) -> tuple[str, dict]:
     """(action, details) for a pair without a conflicting identifier."""
     if why is None:
@@ -184,16 +267,8 @@ def _verdict(a: dict, b: dict, why: str | None, leis: int) -> tuple[str, dict]:
     skipped = _left_alone(a, b)
     if skipped:
         return "noop", {"skipped": skipped}
-    if leis > 1:
-        # From either side: the LEI record that meets a register company
-        # must not merge it when another LEI carries the number too, or the
-        # register company joins two LEIs into one cluster.
-        return "flag", {"ambiguous": "number_on_several_leis"}
-    if looks_like_consortium(a) or looks_like_consortium(b):
-        return "flag", {"consortium": True}
-    if not names_share_a_word(a, b):
-        return "flag", {"names_differ": True}
-    return "merge", {}
+    hold = _hold(a, b, why, leis)
+    return ("flag", hold) if hold else ("merge", {})
 
 
 def _lookups(props: dict) -> list[tuple[str, dict]]:

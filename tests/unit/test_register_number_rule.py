@@ -12,7 +12,11 @@ import pytest
 
 from src.consolidator import identifiers
 from src.consolidator.rules.base import Candidate, Entity
-from src.consolidator.rules.company.register_number import ExactRegisterNumberMatch, basis
+from src.consolidator.rules.company.register_number import (
+    ExactRegisterNumberMatch,
+    basis,
+    looks_like_consortium,
+)
 
 LEI_A = "529900WTOG7RHO5TCH58"
 LEI_B = "529900PC9XG1KHIJD788"
@@ -169,8 +173,13 @@ async def test_legal_forms_and_generic_words_are_no_shared_word():
     assert d.action == "flag"
     d = await _resolve(_co(name='Sabiedrība ar ierobežotu atbildību "RERE 04"',
                            registered_as="40003707863"),
-                       _co(name='SIA "RERE MEISTARI"', vat="LV40003707863"))
+                       _co(name='SIA "RERE MEISTARI"', registered_as="40003707863", lei=LEI_A))
     assert d.action == "merge"
+    # The same pair on a VAT a buyer typed in is only proposed: not close.
+    d = await _resolve(_co(name='Sabiedrība ar ierobežotu atbildību "RERE 04"',
+                           registered_as="40003707863"),
+                       _co(name='SIA "RERE MEISTARI"', vat="LV40003707863"))
+    assert d.action == "flag" and d.details["typed_vat"] is True
 
 
 @pytest.mark.asyncio
@@ -178,6 +187,16 @@ async def test_legal_forms_and_generic_words_are_no_shared_word():
     'PS "Vanpro un Nordserviss" biedrs SIA "Nordserviss"',
     'SIA "Vanpro" un SIA "Nordserviss"',
     "Konsorcijs Vanpro",
+    "SM VINCENT PIRONT - HD SYSTEMS - BESIX - WUST",
+    "THV Vanpro - Nordserviss",
+    "Vanpro SIA; Nordserviss, gestores",
+    "Vanpro Oy / Lapin Liikuntaklinikka Oy",
+    "TM A. Cocquyt bvba-Audebo nv",
+    "RTC Hitachi Energy Sweden AB - Hitachi Energy Italy S.p.A.",
+    "AM De Graeve - Duchêne",
+    "Asocierea OMLS formată din Thales Las France SAS – lider și Vanpro",
+    "Společnost společníků Technodat Elektro, s.r.o., EGEM s.r.o.",
+    "2Point Oy, muut osa-alueeseen valitut toimittajat liitteessä",
 ])
 async def test_a_joint_bid_is_not_its_member(bid):
     d = await _resolve(_co(name=bid, vat="LV40003707863"),
@@ -205,6 +224,46 @@ async def test_an_lei_record_does_not_take_a_number_another_lei_carries():
     d = await _resolve(_co(registered_as="40003189347", lei=LEI_A),
                        _co(registered_as="40003189347"), leis=2)
     assert d.action == "flag" and d.details["ambiguous"] == "number_on_several_leis"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", [
+    "Rauta-Tomi Oy / K-Rauta Kouvola",          # a company and its trading name
+    "TV-Sävel Oy Euronics",                     # TV is no joint-bid form
+    "Ernst & Young Advisory SAS",
+    "Oy Paulig Finland Ab",                     # two forms, one bilingual firm
+    "M&S Åstrand Oy/K-rauta Vantaanportti",
+    "Bayer SA/NV",                              # a bilingual legal form
+    "Avanade Belgium SPRL/BVBA",
+    "Kick and Rush SA/NV",                      # the "and" is the firm's name
+    "BURO II & ARCHI + I BV CVBA",
+])
+async def test_one_firm_s_names_are_no_joint_bid(name):
+    assert not looks_like_consortium({"name": name})
+
+
+@pytest.mark.asyncio
+async def test_a_typed_vat_needs_a_close_name():
+    """Prod, 2026-11-24: a group sibling's VAT keeps the brand."""
+    d = await _resolve(_co(name="Lonza Sales AG", vat="LV40003707863"),
+                       _co(name="LONZA VERVIERS", registered_as="40003707863", lei=LEI_A))
+    assert d.action == "flag" and d.details["typed_vat"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_typed_vat_with_a_former_name_merges():
+    d = await _resolve(_co(name="Caternet Finland Oy", vat="LV40003707863"),
+                       _co(name="Apetit Ruoka Oy", aliases=["Caternet Finland Oy"],
+                           registered_as="40003707863", lei=LEI_A))
+    assert d.action == "merge"
+
+
+@pytest.mark.asyncio
+async def test_a_register_number_keeps_its_looser_name_check():
+    """Both sides official: a rename that shares a word still merges."""
+    d = await _resolve(_co(name="Lonza Sales SIA", registered_as="40003707863"),
+                       _co(name="LONZA VERVIERS", registered_as="40003707863", lei=LEI_A))
+    assert d.action == "merge"
 
 
 @pytest.mark.asyncio
