@@ -119,6 +119,11 @@ class Settings(BaseSettings):
     # until an environment opts in.
     ml_match_pooling: bool = False
     ml_match_v2_model_path: str = ""
+    # Wide context (model v4, ml/context.py): with pooling on, read every
+    # company's contracts, titles, procedures, partners, tenders and register
+    # facts, and score with v4. Off: v2.
+    ml_match_wide: bool = False
+    ml_match_v4_model_path: str = ""
     # Learned same-name matching (rules/company/ml_same_name.py): the pairs
     # ml_match abstains on, two names that fold to one string. Off unless an
     # environment turns it on, as above. Empty path = the shipped model.

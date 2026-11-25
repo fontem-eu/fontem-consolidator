@@ -93,6 +93,8 @@ spec:
               value: "{{ .Values.mlMatchEnabled | default false }}"
             - name: CONSOLIDATOR_ML_MATCH_POOLING
               value: "{{ .Values.mlMatchPooling | default false }}"
+            - name: CONSOLIDATOR_ML_MATCH_WIDE
+              value: "{{ .Values.mlMatchWide | default false }}"
             - name: CONSOLIDATOR_ML_SAME_NAME_ENABLED
               value: "{{ .Values.mlSameNameEnabled | default false }}"
             - name: CONSOLIDATOR_LINGUISTICS_URL

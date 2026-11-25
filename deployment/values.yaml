@@ -12,5 +12,7 @@ autoMergeEnabled: "false"
 mlMatchEnabled: false
 # Its cluster-aware v2 (SAME_AS clusters pooled), off for the same reason.
 mlMatchPooling: false
+# Its wide-context v4 (contracts, titles, partners, registers), off for the same reason.
+mlMatchWide: false
 # Its same-name counterpart (rules/company/ml_same_name.py), off for the same reason.
 mlSameNameEnabled: false

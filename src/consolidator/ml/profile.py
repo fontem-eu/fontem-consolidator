@@ -30,6 +30,13 @@ from dataclasses import dataclass, field
 
 from neo4j import AsyncDriver
 
+MAX_TITLES = 30
+# The wide-context fields (model v4): serialised only when set, so v1/v2
+# rows keep their shape.
+_WIDE = ("titles", "procedures", "tenders_median", "framework_share", "eu_share",
+         "single_bidder_share", "value_min", "value_max", "partners", "tenders", "seats",
+         "postal_codes", "cities", "legal_form_codes", "wiki", "listings")
+
 
 @dataclass(frozen=True)
 class Profile:  # pylint: disable=too-many-instance-attributes
@@ -49,6 +56,26 @@ class Profile:  # pylint: disable=too-many-instance-attributes
     members: int = 1
     identifiers: dict[str, list[str]] = field(default_factory=dict)
     member_ids: tuple[str, ...] = ()
+    # Wide context (model v4, ml/context.py): what the company sells and how
+    # it wins (contract titles, procedures, competition, frameworks, EU funds,
+    # prices), who it wins with (partners: other winners of its contracts),
+    # which tenders it took part in, and where the register puts it.
+    titles: tuple[str, ...] = ()
+    procedures: dict[str, int] = field(default_factory=dict)
+    tenders_median: float | None = None
+    framework_share: float | None = None
+    eu_share: float | None = None
+    single_bidder_share: float | None = None
+    value_min: float | None = None
+    value_max: float | None = None
+    partners: dict[str, int] = field(default_factory=dict)
+    tenders: tuple[str, ...] = ()
+    seats: tuple[str, ...] = ()
+    postal_codes: tuple[str, ...] = ()
+    cities: tuple[str, ...] = ()
+    legal_form_codes: tuple[str, ...] = ()
+    wiki: tuple[str, ...] = ()
+    listings: tuple[str, ...] = ()
 
     @property
     def has_context(self) -> bool:
@@ -69,6 +96,10 @@ class Profile:  # pylint: disable=too-many-instance-attributes
         if self.names or self.members != 1 or self.identifiers:
             out.update(names=list(self.names), members=self.members, identifiers=self.identifiers,
                        member_ids=list(self.member_ids))
+        for key in _WIDE:
+            value = getattr(self, key)
+            if value not in (None, (), {}):
+                out[key] = list(value) if isinstance(value, tuple) else value
         return out
 
     @classmethod
@@ -81,13 +112,19 @@ class Profile:  # pylint: disable=too-many-instance-attributes
             names=tuple(data.get("names") or ()), members=data.get("members") or 1,
             identifiers=data.get("identifiers") or {},
             member_ids=tuple(data.get("member_ids") or ()),
+            **{k: (tuple(data[k]) if isinstance(data[k], list) else data[k])
+               for k in _WIDE if data.get(k) not in (None, [], {})},
         )
 
     def without_context(self) -> Profile:
-        """The same company as a source without contracts (GLEIF) would show it."""
+        """The same company as a source without contracts (GLEIF) would show it:
+        names, register facts and identifiers stay, contracts go."""
         return Profile(name=self.name, country=self.country, names=self.names,
                        members=self.members, identifiers=self.identifiers,
-                       member_ids=self.member_ids)
+                       member_ids=self.member_ids, seats=self.seats,
+                       postal_codes=self.postal_codes, cities=self.cities,
+                       legal_form_codes=self.legal_form_codes, wiki=self.wiki,
+                       listings=self.listings)
 
 
 def from_contracts(name: str, country: str | None, contracts: list[dict]) -> Profile:
@@ -106,12 +143,28 @@ def from_contracts(name: str, country: str | None, contracts: list[dict]) -> Pro
     cpv = Counter(str(v)[:8] for v in present("cpv"))
     years = Counter(str(v)[:4] for v in present("year"))
     values = [math.log10(v) for v in present("value") if isinstance(v, (int, float)) and v > 0]
+    tenders = [float(v) for v in present("tenders") if isinstance(v, (int, float))]
+    partners = Counter(p for row in contracts for p in (row.get("partners") or ()) if p)
     return Profile(
         name=name, country=country, buyers=dict(buyers), buyer_contracts=buyer_contracts,
         nuts=dict(nuts), cpv=dict(cpv), years=dict(years),
         value_median=statistics.median(values) if values else None,
         contracts=len(contracts),
+        titles=tuple(str(t) for t in present("title"))[:MAX_TITLES],
+        procedures=dict(Counter(str(v) for v in present("procedure"))),
+        tenders_median=statistics.median(tenders) if tenders else None,
+        framework_share=_share(contracts, "framework"), eu_share=_share(contracts, "eu"),
+        single_bidder_share=_share(contracts, "single"),
+        value_min=min(values) if values else None, value_max=max(values) if values else None,
+        partners=dict(partners),
+        tenders=tuple(dict.fromkeys(str(v) for v in present("key"))),
     )
+
+
+def _share(contracts: list[dict], key: str) -> float | None:
+    """The share of contracts with a true flag, among those that state it."""
+    stated = [bool(row[key]) for row in contracts if row.get(key) is not None]
+    return sum(stated) / len(stated) if stated else None
 
 
 # The most recent contracts only: a supplier with 30,000 awards would

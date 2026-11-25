@@ -20,13 +20,13 @@ Three groups:
 from __future__ import annotations
 
 import math
-import re
-import unicodedata
 
 from rapidfuzz import fuzz
 from rapidfuzz.distance import JaroWinkler
 
+from src.consolidator.joint_bids import looks_like_consortium
 from src.consolidator.ml.profile import Profile
+from src.consolidator.ml.text import fold
 from src.consolidator.rules.company.fuzzy import _numbers_agree
 
 NAN = float("nan")
@@ -91,10 +91,6 @@ _STOP = frozenset({
     "and", "und", "der", "die", "des", "du", "la", "le", "les", "el", "los", "di", "del",
     "della", "van", "von", "het", "en", "y", "i", "et", "for", "fur",
 })
-_NON_WORD = re.compile(r"[\W_]+", re.UNICODE)
-# Letters NFKD does not decompose: "Spółka" must fold to "spolka" like "Spolka".
-_UNDECOMPOSED = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "æ": "ae", "œ": "oe", "ħ": "h",
-                               "ı": "i", "þ": "th", "ð": "d"})
 
 NAME_FEATURES = [
     "n_ratio", "n_partial", "n_tsort", "n_tset", "n_wratio", "n_jw", "c_ratio", "c_tset",
@@ -107,13 +103,6 @@ CONTEXT_FEATURES = [
     "nuts_top_eq", "nuts2_jac", "cpv_cos", "cpv3_cos", "cpv_top_eq", "year_jac", "value_gap",
 ]
 FEATURES = NAME_FEATURES + FORM_FEATURES + CONTEXT_FEATURES
-
-
-def fold(text: str) -> str:
-    """Casefold, strip accents (any script), punctuation to single spaces."""
-    decomposed = unicodedata.normalize("NFKD", text or "")
-    bare = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return _NON_WORD.sub(" ", bare.casefold().translate(_UNDECOMPOSED)).strip()
 
 
 def parse(name: str) -> tuple[str, list[str], frozenset[str]]:
@@ -284,3 +273,160 @@ def pair_features_v3(a: Profile, b: Profile) -> list[float]:
     features of the closest pair of spellings across both clusters."""
     x, y = best_names(a, b)
     return pair_features_v2(a, b, closest=False) + _name_features(x, y)
+
+
+# ── Wide context (model v4) ───────────────────────────────────────────────────
+# Everything ml/context.py reads that can reach a scored pair, as pair
+# features. Missing on either side is NaN, so the trees learn "unknown" apart
+# from "different".
+#
+# Register facts on BOTH sides (seat, postal code, city, legal-form code,
+# listing) are not features: only GLEIF carries them, two GLEIF records hold
+# two LEIs, and an identifier conflict is vetoed before the model scores. In
+# the training data they appear only on identifier-labelled negatives, where
+# they would teach "both sides registered -> different" -- how those rows were
+# sampled, not whether two companies match. The same goes for counting a
+# pair's identifiers. One-sided register facts stay: a GLEIF seat among the
+# other side's contract places, and Wikidata.
+WIDE_FEATURES = [
+    # names: acronyms, words glued together, length; how many sides name a
+    # joint bid (a consortium is not its members) or a branch (a branch is
+    # its company)
+    "initials_match", "glued_ratio", "len_ratio", "joint_sides", "branch_sides",
+    # registers: a seat where the other side works, Wikidata
+    "seat_in_places", "wiki_same", "wiki_conflict",
+    # contracts: what they sell, how they win, at what price, when
+    "title_char3_jac", "title_word_jac", "title_word_cos", "proc_cos", "tenders_gap",
+    "framework_gap", "eu_gap", "single_gap", "value_overlap", "contracts_min",
+    "contracts_max", "first_year_gap", "last_year_gap",
+    # network: partners, the same contract, the same tenders
+    "partner_jac", "partner_shared", "co_awarded", "tender_shared",
+]
+FEATURES_V4 = FEATURES_V2 + WIDE_FEATURES
+_TITLE_STOP = frozenset({"para", "with", "from", "pour", "dans", "von", "und", "fur",
+                         "della", "delle", "degli", "sobre", "contrato", "contract", "lote",
+                         "servicos", "services", "servicios", "supply", "fornecimento",
+                         "dienstleistungen", "lieferung", "marche", "travaux", "works"})
+
+
+# A branch or establishment of a legal person, in the languages the
+# registers write (folded): it is the same legal entity as its company.
+_BRANCH_WORDS = frozenset("""
+branch oddzial sucursal succursale zweigniederlassung niederlassung zweigstelle filiale
+filial filiaal bijkantoor pobocka slozka slozky zlozka zlozky fioktelep fioktelepe fiokja
+filialas sivuliike toimipiste podruznica sucursala rappresentanza klon υποκαταστημα
+""".split())
+
+
+def _joint(name: str) -> bool:
+    return looks_like_consortium({"name": name})
+
+
+def _branch(name: str) -> bool:
+    return bool(_BRANCH_WORDS.intersection(fold(name).split()))
+
+
+def _initials(tokens: list[str]) -> str:
+    return "".join(t[0] for t in tokens if t)
+
+
+def _initials_match(a: str, b: str) -> float:
+    """One name is the initials of the other's core: "CGD" / "Caixa Geral de Depósitos"."""
+    (fa, ta, _), (fb, tb, _) = parse(a), parse(b)
+    compact_a, compact_b = fa.replace(" ", ""), fb.replace(" ", "")
+    hit = ((len(tb) >= 2 and _initials(tb) == compact_a)
+           or (len(ta) >= 2 and _initials(ta) == compact_b))
+    return float(hit)
+
+
+def _set_flag(x, y, *, conflict: bool = False) -> float:
+    """Shared (1) or not (0); with conflict=True, disjoint (1) or not (0). NaN
+    unless both sides hold the fact."""
+    sx, sy = set(x), set(y)
+    if not sx or not sy:
+        return NAN
+    shared = bool(sx & sy)
+    return float(not shared) if conflict else float(shared)
+
+
+def _seat_in_places(a: Profile, b: Profile) -> float:
+    """A registered seat among the other side's contract places (NUTS-3, then -2)."""
+    best, seen = NAN, False
+    for seats, places in ((a.seats, b.nuts), (b.seats, a.nuts)):
+        if not seats or not places:
+            continue
+        seen = True
+        if any(s in places for s in seats):
+            return 1.0
+        if any(p[:4] == s[:4] for s in seats for p in places):
+            best = 0.5
+    if not seen:
+        return NAN
+    return 0.0 if math.isnan(best) else best
+
+
+def _title_words(titles: tuple[str, ...]) -> dict[str, int]:
+    words: dict[str, int] = {}
+    for title in titles:
+        for word in fold(title).split():
+            if len(word) >= 4 and word not in _TITLE_STOP and not word.isdigit():
+                words[word] = words.get(word, 0) + 1
+    return words
+
+
+def _char3(titles: tuple[str, ...]) -> set[str]:
+    text = " ".join(fold(t) for t in titles)
+    return {text[i:i + 3] for i in range(len(text) - 2)}
+
+
+def _gap(x: float | None, y: float | None) -> float:
+    return NAN if x is None or y is None else abs(x - y)
+
+
+def _value_overlap(a: Profile, b: Profile) -> float:
+    if None in (a.value_min, a.value_max, b.value_min, b.value_max):
+        return NAN
+    inter = min(a.value_max, b.value_max) - max(a.value_min, b.value_min)
+    union = max(a.value_max, b.value_max) - min(a.value_min, b.value_min)
+    return 1.0 if union <= 0 else max(inter, 0.0) / union
+
+
+def _years(p: Profile) -> tuple[int, int] | None:
+    ys = [int(y) for y in p.years if str(y).isdigit()]
+    return (min(ys), max(ys)) if ys else None
+
+
+def _wide_context(a: Profile, b: Profile) -> list[float]:
+    ya, yb = _years(a), _years(b)
+    wa, wb = _title_words(a.titles), _title_words(b.titles)
+    ca, cb = (_char3(a.titles), _char3(b.titles)) if a.titles and b.titles else (set(), set())
+    co = (any(m in a.partners for m in b.member_ids) or any(m in b.partners for m in a.member_ids))
+    both_contracts = a.has_context and b.has_context
+    return [
+        _jaccard(ca, cb) if ca and cb else NAN,
+        _jaccard(wa, wb) if wa and wb else NAN,
+        _cosine(wa, wb),
+        _cosine(a.procedures, b.procedures),
+        _gap(math.log1p(a.tenders_median) if a.tenders_median is not None else None,
+             math.log1p(b.tenders_median) if b.tenders_median is not None else None),
+        _gap(a.framework_share, b.framework_share), _gap(a.eu_share, b.eu_share),
+        _gap(a.single_bidder_share, b.single_bidder_share), _value_overlap(a, b),
+        math.log1p(min(a.contracts, b.contracts)), math.log1p(max(a.contracts, b.contracts)),
+        abs(ya[0] - yb[0]) if ya and yb else NAN, abs(ya[1] - yb[1]) if ya and yb else NAN,
+        _jaccard(a.partners, b.partners) if a.partners and b.partners else NAN,
+        float(len(a.partners.keys() & b.partners.keys())) if both_contracts else NAN,
+        float(co) if both_contracts else NAN,
+        float(len(set(a.tenders) & set(b.tenders))) if a.tenders and b.tenders else NAN,
+    ]
+
+
+def pair_features_v4(a: Profile, b: Profile) -> list[float]:
+    """v2's features (own spellings, pooled contracts) plus the wide context."""
+    x, y = a.name, b.name
+    gx, gy = fold(x).replace(" ", ""), fold(y).replace(" ", "")
+    register = [_seat_in_places(a, b), _set_flag(a.wiki, b.wiki),
+                _set_flag(a.wiki, b.wiki, conflict=True)]
+    names = [_initials_match(x, y), float(fuzz.ratio(gx, gy)),
+             min(len(gx), len(gy)) / max(len(gx), len(gy), 1),
+             float(_joint(x) + _joint(y)), float(_branch(x) + _branch(y))]
+    return pair_features_v2(a, b, closest=False) + names + register + _wide_context(a, b)
