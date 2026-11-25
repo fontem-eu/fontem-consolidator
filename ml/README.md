@@ -222,6 +222,225 @@ because the closest of several spellings raises lookalikes as much as matches
 
 Searching under every spelling changes no recall here; it only adds lookalikes.
 
+# company-match v4 — wide context, hand-labelled in 21 countries (2026-11-25)
+
+Same rule (`ml_company_match`), selected when pooling AND `CONSOLIDATOR_ML_MATCH_WIDE`
+(chart `mlMatchWide`, default off) are on. v1 and v2 learnt almost everything
+from Portugal (BASE, labelled by NIF); v4 is trained and measured country by
+country.
+
+## What it reads (`src/consolidator/ml/context.py`)
+
+Each side is its SAME_AS cluster (as v2) with everything the graph knows:
+contracts (buyer, place, CPV, year, value, **title, procedure, tenders
+received, framework / EU-funded / single-bidder flags, the other winners of
+the same contract**), the tenders it bid on without winning (`:BID_ON`), and
+the register: seat NUTS-3, Wikidata item, postal code, city, legal-form code,
+identifiers. The rule and every dataset builder use this one read.
+
+## Features (`FEATURES_V4` = v2's 37 + 25)
+
+| group | features |
+|---|---|
+| names | initials_match (CGD / Caixa Geral de Depósitos), glued_ratio, len_ratio, **joint_sides** (sides naming a joint bid: `src/consolidator/joint_bids.py`, the rules' own test), **branch_sides** (oddział, sucursal, Zweigniederlassung, organizační složka …) |
+| register | seat_in_places (a GLEIF seat among the other side's contract places), wiki_same, wiki_conflict |
+| what they sell | title_char3_jac, title_word_jac, title_word_cos (contract titles, any language) , proc_cos |
+| how they win, at what price | tenders_gap, framework_gap, eu_gap, single_gap, value_overlap (log-value ranges), contracts_min / max |
+| when | first_year_gap, last_year_gap |
+| who with | partner_jac, partner_shared, co_awarded (one side won a contract together with the other: a consortium), tender_shared |
+
+Missing on either side is NaN ("unknown"), never 0.
+
+**Deliberately not features:** seat, postal code, city, legal-form code and
+listing compared across both sides, and counts of identifiers. Only GLEIF
+carries those, two GLEIF records hold two LEIs, and the rule vetoes an
+identifier conflict before it scores — in the training data they appeared only
+on identifier-labelled negatives, where they would have taught "both sides
+registered → different". Feature selection (permutation importance,
+country-weighted, `--select`) was measured and not used: it kept 43 of 62 and
+lost recall everywhere (round 1: non-PT 19.1% → 15.4%, PT 66.0% → 60.4%).
+
+## Data (`ml/releases/company-match-v4.json`, MinIO `s3://ml-datasets/company-match/v4/`)
+
+| file | rows | what |
+|---|---|---|
+| `base-pt-v4` / `base-pt-pooled-v4` | 25,098 / 20,206 | BASE Portugal as v2, rebuilt with the wide context (titles, procedure, bidders, framework, PRR funds, co-winners, losing bids) |
+| `hand-labels-v4` | 4,299 | fontem-prod (read-only), 21 countries × ~100 pairs × 2 rounds + hidden controls; one verdict per pair |
+
+**Hand labels** (`ml/build_label_set.py` → dossiers → labellers →
+`ml/merge_labels.py`; brief: `ml/labelling_brief.md`). Each pair is an anchor
+(a TED supplier with contracts, or a GLEIF record) and a full-text lookalike —
+the rule's own retrieval — both read as clusters and shown as a dossier
+(names, register line, contracts, buyers, sectors, places, titles, partners).
+Round 1 drew similar / same-name / loose names 60/20/20; round 2 only
+*similar* (the model's domain: token-set ≥ 80, not the same folded name),
+excluding round-1 pairs. At most 5 labelled pairs per record ("B&V" came back
+for 25 anchors). Labelled blind, one labeller per country; *unsure* is dropped,
+*likely* trains but never sets a threshold.
+
+| | same | different | unsure |
+|---|---|---|---|
+| similar (in domain) | 740 | 2,502 | 118 |
+| same name (fuzzy's) | 234 | 13 | 26 |
+| loose (outside domain) | 7 | 411 | 2 |
+
+146 round-1 pairs (joint bids, branches, changed legal forms) were relabelled
+once the brief settled those cases; 133 kept their verdict.
+
+**Labeller accuracy on hidden controls** (identifier truth, identifiers removed
+from the dossier): 227 of 231 decided correctly (98.3%), 2 unsure. The 4 misses
+are cases a dossier cannot settle: two renames (Teijo-Talot → OnWood, KW-Component →
+Woodcomp Modules), a changed
+legal form, and an LEI shared by Norit Nederland and Norit Germany. 13 controls
+joined by `successor_lei_match` were excluded — see Findings.
+
+**Not used:**
+- *synthetic splits* (`ml/build_wide_split.py`, one supplier's contracts split
+  in two): they taught "shared contracts → same", which a joint bid and its
+  member also satisfy;
+- *identifier-labelled negatives* (6,168 lookalikes with conflicting VATs /
+  LEIs, `auto.jsonl` of each round, kept in MinIO `company-match/v4/` but not
+  in the release): nearly all are two GLEIF records, neither with contracts,
+  and all *different* — they taught "no contracts on either side → different"
+  (two register records of "Lippmann GmbH Elektroinstallation und / &
+  Anlagenbau" scored 0.05). The rule vetoes such pairs before scoring anyway.
+
+## Training (`python -m ml.train_v4`)
+
+Countries are weighted: a country's total weight grows as its rows^0.45
+(`ALPHA`). Every pair with contracts is also scored with one side's contracts
+hidden (as v1/v2) and with **both** sides' hidden (`MASK_BOTH`): two register
+records have none, and otherwise no positive in the data looks like that.
+Thresholds per regime from out-of-fold scores of reliable negatives (NIF,
+*certain* hand labels).
+
+Ablations (out-of-fold, same folds; found / asserted at the thresholds each
+variant would ship with):
+
+| variant | non-PT found | non-PT asserted | PT found | PT asserted |
+|---|---|---|---|---|
+| every country equal (α 0), with synthetic | 13.6% | 1.8% | 48.7% | 10.1% |
+| α 0, no synthetic | 20.9% | 2.6% | 54.5% | 12.3% |
+| rows equal (α 1) | 12.5% | 0.4% | 67.6% | 11.4% |
+| α 0.3 (final data) | 17.6% | 2.4% | 54.0% | 12.4% |
+| **α 0.45 (final data, shipped)** | **17.0%** | **1.8%** | **61.1%** | **12.9%** |
+| α 0.6 (final data) | 15.0% | 0.9% | 62.1% | 11.1% |
+| α 0.45, identifier negatives dropped | 23.4% | 3.0% | 61.8% | 15.5% |
+| **… and both sides masked (shipped)** | **21.4%** | **3.1%** | **58.2%** | **14.1%** |
+| no hand labels (round 1) | non-PT AUC 0.900 vs 0.948 | | | |
+| half the hand labels (round 1) | non-PT AUC 0.934 vs 0.948 | | | |
+
+## Metrics (out-of-fold, real pairs, each model at its own thresholds)
+
+| | non-PT found | non-PT asserted | PT found | PT asserted | false assertions | false proposals |
+|---|---|---|---|---|---|---|
+| **v4** | **21.4%** | **3.1%** | **58.2%** | 14.1% | 0 | 20 (of 19,078 PT + 2,115 others) |
+| v2 | 9.6% | 0.6% | 60.9%* | 13.1%* | 0 | 3 |
+| v1 | 7.8% | 0.1% | 58.0%* | 14.4%* | 0 | 8 |
+
+\* in-sample (v1 and v2 were trained on these BASE rows); v2's own
+out-of-fold figure is 57.8%. Non-PT: 705 hand-labelled duplicate pairs in 20
+countries. Thresholds: context 0.99778 / 0.98592, name-only 0.99929 / 0.98853.
+
+Per country, found / asserted (%):
+
+| | pairs same / diff | v4 | v2 | v1 |
+|---|---|---|---|---|
+| AUT | 22 / 114 | 18.2 / 0 | 4.5 / 0 | 0 / 0 |
+| BEL | 43 / 92 | 18.6 / 0 | 9.3 / 0 | 7 / 0 |
+| BGR | 76 / 80 | 27.6 / 6.6 | 9.2 / 1.3 | 6.6 / 0 |
+| CZE | 27 / 122 | 22.2 / 0 | 7.4 / 0 | 0 / 0 |
+| DEU | 33 / 91 | 27.3 / 0 | 3 / 0 | 3 / 0 |
+| DNK | 41 / 94 | 31.7 / 2.4 | 9.8 / 0 | 4.9 / 0 |
+| ESP | 44 / 107 | 25 / 0 | 9.1 / 2.3 | 9.1 / 0 |
+| FIN | 24 / 121 | 4.2 / 0 | 0 / 0 | 0 / 0 |
+| FRA | 26 / 88 | 11.5 / 0 | 11.5 / 0 | 11.5 / 0 |
+| GBR | 18 / 125 | 5.6 / 0 | 0 / 0 | 0 / 0 |
+| GRC | 77 / 78 | 16.9 / 2.6 | 7.8 / 0 | 14.3 / 0 |
+| HUN | 3 / 153 | 0 / 0 | 0 / 0 | 0 / 0 |
+| IRL | 32 / 111 | 9.4 / 0 | 6.2 / 0 | 0 / 0 |
+| ITA | 34 / 96 | 14.7 / 5.9 | 11.8 / 0 | 11.8 / 0 |
+| LTU | 47 / 100 | 34 / 8.5 | 21.3 / 2.1 | 21.3 / 0 |
+| LVA | 19 / 133 | 31.6 / 5.3 | 21.1 / 0 | 15.8 / 0 |
+| NLD | 23 / 86 | 17.4 / 0 | 4.3 / 0 | 4.3 / 0 |
+| POL | 75 / 75 | 22.7 / 9.3 | 10.7 / 1.3 | 8 / 1.3 |
+| PRT (BASE) | 8,981 / 19,078 | 58.2 / 14.1 | 60.9* / 13.1* | 58.0* / 14.4* |
+| ROU | 30 / 122 | 30 / 0 | 23.3 / 0 | 6.7 / 0 |
+| SWE | 11 / 127 | 9.1 / 0 | 0 / 0 | 0 / 0 |
+
+v4 finds at least as many as v2 in each of the 20 countries outside Portugal.
+Negatives counted are the reliable ones (NIF, *certain*); per-country samples
+are small, so read single countries as direction, not level.
+
+## Read-only dry run on fontem-shared (2026-11-25)
+
+The rule's own retrieval and scoring (READ_ACCESS sessions, nothing written)
+on 1,778 shared companies, v2 and v4 on the same sample:
+
+| | proposals | assertions | p50 / p99 per company |
+|---|---|---|---|
+| v2 | 39 | 0 | 14 / 35 ms |
+| v4 | 64 | 11 | 16 / 43 ms |
+
+Assertions, read one by one: GE Medical Systems Polska ×2, Servier Polska
+Services, Boston Scientific SAS / BOSTON SCIENTIFICS SAS, SNEF / SNEF SA,
+(A.) Frauenrath Bauunternehmen GmbH, Paul Hartmann Polska, DANKUB, Gjensidige
+Forsikring's Swedish branch, Studio Tecnico Chirilli, and "1. Przedsiębiorstwo
+Robót Drogowo-Mostowych" — a generic name, but its one contract (the Kurzeszyn
+bypass, Łódź region, 2020) sits in the other side's region and years. v4 also
+proposes typos and legal forms written out (InterTIM, Hologic Iberia, Lippmann,
+Abbott Medical, Accord Healthcare). Wrong or doubtful proposals seen:
+"Městská část Praha 15" / "Praha 1" (two districts), "VICTORIA" / "VICTORIA
+SAS" (generic), "A. Frauenrath … GmbH" / "… GmbH & Co. KG" (a KG is not its
+general partner). v2 decisions v4 does not make: lot-prefixed "Część 1–7
+DEEP-WATER (Lider konsorcjum)" and two typos (Marazzato, Ferronerie).
+
+## Findings for the owner (not changed here)
+
+- **`successor_lei_match` writes SAME_AS between different legal entities.**
+  GLEIF's successor field records mergers and takeovers: Cattolica → Genertel,
+  Vianini → Domus Italia, Marsh Investments → Mercer Global Investments,
+  RFO II GmbH & Co. KG → RFO II GmbH, Nytorget Capital → Vidar Ventures. A
+  successor is "what became of it", not "the same company".
+- **`exact_lei_match` copied onto a subsidiary.** "Norit Germany GmbH" carries
+  Norit Nederland B.V.'s LEI, register line and seat (a TED notice that gave the
+  parent's identifier); the edge joins two companies.
+
+## Known limits
+
+- Thresholds are pooled across countries and dominated by Portugal's 19,078
+  NIF negatives; outside Portugal no model proposes a single reliable negative,
+  so the thresholds are stricter there than those countries' pairs need. 2,115
+  non-PT reliable negatives cannot resolve a 0.1% false-positive rate.
+- Joint bids against their own members are the hardest negatives (the
+  highest-scoring ones: "Blaguss Reisen, ÖBB Postbus" / "Blaguss Reisen").
+- Units of one company named by town ("Meira Nova Oy Oulu" / "… Länsi-Suomi")
+  are under-found.
+- Identical names stay with the fuzzy rule (94% of hand-labelled same-name
+  pairs are one company).
+- Name-only pairs differing by a number ("Praha 15" / "Praha 1") can still be
+  proposed; `num_conflict` is a feature, not a veto.
+- "GmbH & Co. KG" / "sp. k." against its general partner: labellers split on
+  it (buyers drop "& Co. KG"); v4 proposes some, asserts none seen.
+
+## Retrain and release
+
+```sh
+# label sets (fontem-prod, read-only); dossiers go to the labellers
+NEO4J_URI=... python -m ml.build_label_set labels_v1 --per-country 100 --controls 16
+NEO4J_URI=... python -m ml.build_label_set labels_v2 --per-country 100 --controls 4 \
+    --strata similar=1 --seed 74 --anchors-per-pair 10 --exclude labels_v1/pairs.jsonl,labels_v1/auto.jsonl
+python -m ml.merge_labels hand-labels-v4.jsonl.gz --pairs labels_v1/pairs.jsonl labels_v2/pairs.jsonl \
+    --verdicts labels_v1/labels_*.jsonl labels_v1/relabel_v1.jsonl labels_v2/labels_*.jsonl
+python -m ml.train_v4 src/consolidator/ml/models/company_match_v4.json \
+    tests/unit/fixtures/company_match_v4_golden.json report.json \
+    --base base-pt-v4.jsonl.gz base-pt-pooled-v4.jsonl.gz \
+    --labels hand-labels-v4.jsonl.gz
+MINIO_ENDPOINT=... python -m ml.publish 4 ml/releases/company-match-v4.json \
+    src/consolidator/ml/models/company_match_v4.json base-pt-v4.jsonl.gz \
+    base-pt-pooled-v4.jsonl.gz hand-labels-v4.jsonl.gz
+```
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to

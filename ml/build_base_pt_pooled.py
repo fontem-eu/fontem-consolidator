@@ -41,15 +41,17 @@ def group_profile(mentions: dict, keys: list, buyer_contracts) -> Profile:
             if id(row) not in seen:
                 seen.add(id(row))
                 rows.append(row)
+    nif = keys[0][0]
     rows = sorted(rows, key=lambda r: r["_date"], reverse=True)[:MAX_CONTRACTS]
-    rows = [{**r, "buyer_contracts": buyer_contracts.get(r["buyer"]) if r["buyer"] else None}
+    rows = [{**r, "buyer_contracts": buyer_contracts.get(r["buyer"]) if r["buyer"] else None,
+             "partners": [w for w in r.get("_winners") or () if w and w != nif]}
             for r in rows]
     names = [mentions[k]["raw"].most_common(1)[0][0] for k in keys]
     base = from_contracts(names[0], "PRT", rows)
-    return Profile(name=base.name, country="PRT", buyers=base.buyers,
-                   buyer_contracts=base.buyer_contracts, nuts=base.nuts, cpv=base.cpv,
-                   years=base.years, value_median=base.value_median, contracts=base.contracts,
-                   names=tuple(dict.fromkeys(names)), members=len(keys))
+    bids = tuple(sorted({b for k in keys for b in mentions[k].get("bids") or ()}))
+    return Profile(**{**base.__dict__, "names": tuple(dict.fromkeys(names)),
+                      "members": len(keys),
+                      "tenders": tuple(dict.fromkeys(base.tenders + bids))})
 
 
 # One linear pass: positives, then negatives, then the file.

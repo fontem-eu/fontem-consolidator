@@ -1,0 +1,37 @@
+{
+  "name": "company-match",
+  "version": "4",
+  "files": [
+    {
+      "file": "company_match_v4.json",
+      "sha256": "818063f8ddbb8016e4e2b6c67d110793d619568f338683dd0b7f24eca141d41b",
+      "bytes": 533923,
+      "object": "s3://ml-datasets/company-match/v4/company_match_v4.json"
+    },
+    {
+      "file": "base-pt-v4.jsonl.gz",
+      "sha256": "0824301e2bae56ea6238db6b8d2a29f39ef8bb3a09a55cb78464aad1d2438647",
+      "bytes": 18734251,
+      "rows": 25098,
+      "source": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); suppliers with legal-person NIFs only; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/v4/base-pt-v4.jsonl.gz"
+    },
+    {
+      "file": "base-pt-pooled-v4.jsonl.gz",
+      "sha256": "6c964a38029a9cce458eebf4185b4ebbc4a63e57fbf70d0937a2726f069170d4",
+      "bytes": 22636296,
+      "rows": 20206,
+      "source": "BASE 2024+2025, SAME_AS clusters simulated by NIF: groups of a company's spellings pooled (contracts, spellings); lookalikes found under every spelling a group holds; labels = same NIF",
+      "object": "s3://ml-datasets/company-match/v4/base-pt-pooled-v4.jsonl.gz"
+    },
+    {
+      "file": "hand-labels-v4.jsonl.gz",
+      "sha256": "c33e176b12def59146c4a624818ca334ae3cfb9016d32e2dec3641a8f061b85e",
+      "bytes": 9978249,
+      "rows": 4299,
+      "source": "fontem-prod Neo4j (read-only), 21 EU countries, ~100 pairs per country per round: an anchor (TED supplier with contracts, or GLEIF record) and its full-text lookalikes, each side read as its SAME_AS cluster with the wide context (ml/context.py); labelled by hand from a dossier (ml/build_label_set.py, ml/labelling_brief.md); hidden identifier controls; merged by ml/merge_labels.py",
+      "object": "s3://ml-datasets/company-match/v4/hand-labels-v4.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

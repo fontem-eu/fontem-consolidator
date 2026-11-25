@@ -38,6 +38,16 @@ SOURCES = {
                       "spelling a group holds; labels = same NIF",
     "graph-pooled": "fontem-shared Neo4j: graph-v1's VAT/LEI pairs re-read as SAME_AS clusters "
                     "(ml/cluster.py), plus asserted clusters split in two (training only)",
+    "hand-labels": "fontem-prod Neo4j (read-only), 21 EU countries, ~100 pairs per country per "
+                   "round: an anchor (TED supplier with contracts, or GLEIF record) and its "
+                   "full-text lookalikes, each side read as its SAME_AS cluster with the wide "
+                   "context (ml/context.py); labelled by hand from a dossier "
+                   "(ml/build_label_set.py, ml/labelling_brief.md); hidden identifier controls; "
+                   "merged by ml/merge_labels.py",
+    "graph-auto": "fontem-prod Neo4j (read-only): lookalike pairs of the label-set anchors "
+                  "whose identifiers conflict (real VATs > 2 edits apart, two LEIs); "
+                  "labels = different; "
+                  "train only (the rule vetoes such pairs before it scores)",
     "same-name": "fontem-prod Neo4j (read-only, gmr_id prefix pages) + BASE 2020-2026: names "
                  "that fold to one string; labels = VAT (check digits, > 2 edits apart) / LEI / "
                  "register number / NIF, plus synthetic split positives; population features "

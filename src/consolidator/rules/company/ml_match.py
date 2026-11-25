@@ -31,8 +31,10 @@ Off unless settings.ml_match_enabled: prod renders this chart from main.
 from src.config import settings
 from src.consolidator.ml import model as ml_model
 from src.consolidator.ml.cluster import cluster_conflict, load_cluster_profiles
-from src.consolidator.ml.features import (in_domain_v2, pair_features, pair_features_v2,
-                                          same_name, token_set)
+from src.consolidator.ml.context import load_wide_profiles
+from src.consolidator.ml.features import (FEATURES_V4, in_domain_v2, pair_features,
+                                          pair_features_v2, pair_features_v4, same_name,
+                                          token_set)
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 from src.consolidator.rules.company.fuzzy import _lucene_sanitize
@@ -40,11 +42,14 @@ from src.consolidator.rules.conflict import find_conflict
 
 
 V2_PATH = ml_model.DEFAULT_PATH.with_name("company_match_v2.json")
+V4_PATH = ml_model.DEFAULT_PATH.with_name("company_match_v4.json")
 # A cluster is searched under this many of its spellings, its own first.
 SEARCH_SPELLINGS = 3
 
 
 def _model() -> ml_model.TreeModel:
+    if settings.ml_match_pooling and settings.ml_match_wide:
+        return ml_model.cached(settings.ml_match_v4_model_path or str(V4_PATH))
     if settings.ml_match_pooling:
         return ml_model.cached(settings.ml_match_v2_model_path or str(V2_PATH))
     return ml_model.cached(settings.ml_match_model_path or str(ml_model.DEFAULT_PATH))
@@ -55,6 +60,20 @@ def _regime(mine: Profile, theirs: Profile, split_pooled: bool) -> str:
     if split_pooled and (mine.members > 1 or theirs.members > 1):
         regime += "_pooled"
     return regime
+
+
+def _featurize(model: ml_model.TreeModel, closest: bool):
+    """The pair-feature function the model was trained on. v4 may keep a
+    selection of FEATURES_V4: the full vector is computed and the model's own
+    columns picked by name."""
+    if model.version == "4":
+        cols = [FEATURES_V4.index(f) for f in model.features]
+        return lambda a, b: _pick(pair_features_v4(a, b), cols)
+    return lambda a, b: pair_features_v2(a, b, closest)
+
+
+def _pick(values: list[float], cols: list[int]) -> list[float]:
+    return [values[i] for i in cols]
 
 
 def _variant(model: ml_model.TreeModel) -> tuple[bool, bool]:
@@ -147,15 +166,16 @@ class MlCompanyMatch(Rule):
         from src.consolidator.neo4j.client import get_driver  # pylint: disable=import-outside-toplevel
         model = _model()
         driver = await get_driver()
-        mine = (await load_cluster_profiles(driver, None, [entity.id],
-                                            max_contracts=settings.ml_match_max_contracts)
+        loader = load_wide_profiles if model.version == "4" else load_cluster_profiles
+        mine = (await loader(driver, None, [entity.id],
+                             max_contracts=settings.ml_match_max_contracts)
                 ).get(entity.id) or Profile(name=entity.properties["name"],
                                             country=entity.properties["country"])
         hits = await self._cluster_hits(entity, mine, model)
         if not hits:
             return []
-        theirs_by_id = await load_cluster_profiles(driver, None, list(hits),
-                                                   max_contracts=settings.ml_match_max_contracts)
+        theirs_by_id = await loader(driver, None, list(hits),
+                                    max_contracts=settings.ml_match_max_contracts)
         scored = (self._score_pooled(entity, mine, hit, theirs_by_id.get(hit[0]), model)
                   for hit in hits.items())
         return [c for c in scored if c is not None]
@@ -185,7 +205,7 @@ class MlCompanyMatch(Rule):
         conflict = cluster_conflict(mine, theirs)
         return Candidate(
             entity=Entity("Company", gid, props),
-            context={"ml_probability": model.probability(pair_features_v2(mine, theirs, closest)),
+            context={"ml_probability": model.probability(_featurize(model, closest)(mine, theirs)),
                      "ml_regime": _regime(mine, theirs, split),
                      "ml_cluster_sizes": [mine.members, theirs.members],
                      "ml_cluster_conflict": conflict[0] if conflict else None},
