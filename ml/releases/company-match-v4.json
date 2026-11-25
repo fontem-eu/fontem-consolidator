@@ -4,8 +4,8 @@
   "files": [
     {
       "file": "company_match_v4.json",
-      "sha256": "cccc409019a3e971f2d52194623be4d4365d8ec93d7554ccd6d4b5d643218465",
-      "bytes": 536942,
+      "sha256": "818063f8ddbb8016e4e2b6c67d110793d619568f338683dd0b7f24eca141d41b",
+      "bytes": 533923,
       "object": "s3://ml-datasets/company-match/v4/company_match_v4.json"
     },
     {
@@ -31,14 +31,6 @@
       "rows": 4299,
       "source": "fontem-prod Neo4j (read-only), 21 EU countries, ~100 pairs per country per round: an anchor (TED supplier with contracts, or GLEIF record) and its full-text lookalikes, each side read as its SAME_AS cluster with the wide context (ml/context.py); labelled by hand from a dossier (ml/build_label_set.py, ml/labelling_brief.md); hidden identifier controls; merged by ml/merge_labels.py",
       "object": "s3://ml-datasets/company-match/v4/hand-labels-v4.jsonl.gz"
-    },
-    {
-      "file": "graph-auto-v4.jsonl.gz",
-      "sha256": "261171b431a9c87f175b05a865eeef366b1f09b3a28869213aadcda4d36bce88",
-      "bytes": 7731198,
-      "rows": 6168,
-      "source": "fontem-prod Neo4j (read-only): lookalike pairs of the label-set anchors whose identifiers conflict (real VATs > 2 edits apart, two LEIs); labels = different; train only (the rule vetoes such pairs before it scores)",
-      "object": "s3://ml-datasets/company-match/v4/graph-auto-v4.jsonl.gz"
     }
   ],
   "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"

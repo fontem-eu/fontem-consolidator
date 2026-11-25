@@ -266,7 +266,6 @@ lost recall everywhere (round 1: non-PT 19.1% → 15.4%, PT 66.0% → 60.4%).
 |---|---|---|
 | `base-pt-v4` / `base-pt-pooled-v4` | 25,098 / 20,206 | BASE Portugal as v2, rebuilt with the wide context (titles, procedure, bidders, framework, PRR funds, co-winners, losing bids) |
 | `hand-labels-v4` | 4,299 | fontem-prod (read-only), 21 countries × ~100 pairs × 2 rounds + hidden controls; one verdict per pair |
-| `graph-auto-v4` | 6,168 | lookalikes whose identifiers conflict; *different*; train only |
 
 **Hand labels** (`ml/build_label_set.py` → dossiers → labellers →
 `ml/merge_labels.py`; brief: `ml/labelling_brief.md`). Each pair is an anchor
@@ -295,17 +294,25 @@ Woodcomp Modules), a changed
 legal form, and an LEI shared by Norit Nederland and Norit Germany. 13 controls
 joined by `successor_lei_match` were excluded — see Findings.
 
-**Not used: synthetic splits** (`ml/build_wide_split.py`, one supplier's
-contracts split in two). They taught "shared contracts → same", which a joint
-bid and its member also satisfy; without them recall at the strict end rose
-(ablation below).
+**Not used:**
+- *synthetic splits* (`ml/build_wide_split.py`, one supplier's contracts split
+  in two): they taught "shared contracts → same", which a joint bid and its
+  member also satisfy;
+- *identifier-labelled negatives* (6,168 lookalikes with conflicting VATs /
+  LEIs, `auto.jsonl` of each round, kept in MinIO `company-match/v4/` but not
+  in the release): nearly all are two GLEIF records, neither with contracts,
+  and all *different* — they taught "no contracts on either side → different"
+  (two register records of "Lippmann GmbH Elektroinstallation und / &
+  Anlagenbau" scored 0.05). The rule vetoes such pairs before scoring anyway.
 
 ## Training (`python -m ml.train_v4`)
 
 Countries are weighted: a country's total weight grows as its rows^0.45
-(`ALPHA`). Thresholds per regime from out-of-fold scores of reliable negatives
-(NIF, *certain* hand labels) that production would score — identifier-conflict
-negatives train but do not calibrate.
+(`ALPHA`). Every pair with contracts is also scored with one side's contracts
+hidden (as v1/v2) and with **both** sides' hidden (`MASK_BOTH`): two register
+records have none, and otherwise no positive in the data looks like that.
+Thresholds per regime from out-of-fold scores of reliable negatives (NIF,
+*certain* hand labels).
 
 Ablations (out-of-fold, same folds; found / asserted at the thresholds each
 variant would ship with):
@@ -318,6 +325,8 @@ variant would ship with):
 | α 0.3 (final data) | 17.6% | 2.4% | 54.0% | 12.4% |
 | **α 0.45 (final data, shipped)** | **17.0%** | **1.8%** | **61.1%** | **12.9%** |
 | α 0.6 (final data) | 15.0% | 0.9% | 62.1% | 11.1% |
+| α 0.45, identifier negatives dropped | 23.4% | 3.0% | 61.8% | 15.5% |
+| **… and both sides masked (shipped)** | **21.4%** | **3.1%** | **58.2%** | **14.1%** |
 | no hand labels (round 1) | non-PT AUC 0.900 vs 0.948 | | | |
 | half the hand labels (round 1) | non-PT AUC 0.934 vs 0.948 | | | |
 
@@ -325,41 +334,66 @@ variant would ship with):
 
 | | non-PT found | non-PT asserted | PT found | PT asserted | false assertions | false proposals |
 |---|---|---|---|---|---|---|
-| **v4** | **16.2%** | **1.7%** | **60.9%** | 12.8% | 0 | 20 (of 19,078 PT + 2,115 others) |
-| v2 | 9.0% | 0.5% | 60.9%* | 13.1%* | 0 | 3 |
-| v1 | 7.3% | 0.1% | 58.0%* | 14.4%* | 0 | 8 |
+| **v4** | **21.4%** | **3.1%** | **58.2%** | 14.1% | 0 | 20 (of 19,078 PT + 2,115 others) |
+| v2 | 9.6% | 0.6% | 60.9%* | 13.1%* | 0 | 3 |
+| v1 | 7.8% | 0.1% | 58.0%* | 14.4%* | 0 | 8 |
 
 \* in-sample (v1 and v2 were trained on these BASE rows); v2's own
-out-of-fold figure is 57.8%. Non-PT: 757 duplicate pairs in 20 countries.
+out-of-fold figure is 57.8%. Non-PT: 705 hand-labelled duplicate pairs in 20
+countries. Thresholds: context 0.99778 / 0.98592, name-only 0.99929 / 0.98853.
 
 Per country, found / asserted (%):
 
 | | pairs same / diff | v4 | v2 | v1 |
 |---|---|---|---|---|
-| AUT | 22 / 114 | 13.6 / 0 | 4.5 / 0 | 0 / 0 |
-| BEL | 44 / 92 | 18.2 / 0 | 9.1 / 0 | 6.8 / 0 |
-| BGR | 76 / 80 | 19.7 / 5.3 | 9.2 / 1.3 | 6.6 / 0 |
+| AUT | 22 / 114 | 18.2 / 0 | 4.5 / 0 | 0 / 0 |
+| BEL | 43 / 92 | 18.6 / 0 | 9.3 / 0 | 7 / 0 |
+| BGR | 76 / 80 | 27.6 / 6.6 | 9.2 / 1.3 | 6.6 / 0 |
 | CZE | 27 / 122 | 22.2 / 0 | 7.4 / 0 | 0 / 0 |
-| DEU | 33 / 91 | 15.2 / 3.0 | 3.0 / 0 | 3.0 / 0 |
-| DNK | 41 / 94 | 26.8 / 0 | 9.8 / 0 | 4.9 / 0 |
-| ESP | 44 / 107 | 15.9 / 0 | 9.1 / 2.3 | 9.1 / 0 |
-| FIN | 75 / 121 | 5.3 / 0 | 0 / 0 | 0 / 0 |
+| DEU | 33 / 91 | 27.3 / 0 | 3 / 0 | 3 / 0 |
+| DNK | 41 / 94 | 31.7 / 2.4 | 9.8 / 0 | 4.9 / 0 |
+| ESP | 44 / 107 | 25 / 0 | 9.1 / 2.3 | 9.1 / 0 |
+| FIN | 24 / 121 | 4.2 / 0 | 0 / 0 | 0 / 0 |
 | FRA | 26 / 88 | 11.5 / 0 | 11.5 / 0 | 11.5 / 0 |
 | GBR | 18 / 125 | 5.6 / 0 | 0 / 0 | 0 / 0 |
-| GRC | 77 / 78 | 11.7 / 1.3 | 7.8 / 0 | 14.3 / 0 |
+| GRC | 77 / 78 | 16.9 / 2.6 | 7.8 / 0 | 14.3 / 0 |
 | HUN | 3 / 153 | 0 / 0 | 0 / 0 | 0 / 0 |
-| IRL | 32 / 111 | 3.1 / 0 | 6.2 / 0 | 0 / 0 |
-| ITA | 34 / 96 | 8.8 / 2.9 | 11.8 / 0 | 11.8 / 0 |
-| LTU | 47 / 100 | 23.4 / 2.1 | 21.3 / 2.1 | 21.3 / 0 |
-| LVA | 19 / 133 | 31.6 / 0 | 21.1 / 0 | 15.8 / 0 |
-| NLD | 23 / 86 | 26.1 / 0 | 4.3 / 0 | 4.3 / 0 |
-| POL | 75 / 75 | 21.3 / 4.0 | 10.7 / 1.3 | 8.0 / 1.3 |
-| PRT (BASE) | 8,981 / 19,078 | 60.9 / 12.8 | 60.9* / 13.1* | 58.0* / 14.4* |
-| ROU | 30 / 122 | 26.7 / 6.7 | 23.3 / 0 | 6.7 / 0 |
-| SWE | 11 / 127 | 0 / 0 | 0 / 0 | 0 / 0 |
+| IRL | 32 / 111 | 9.4 / 0 | 6.2 / 0 | 0 / 0 |
+| ITA | 34 / 96 | 14.7 / 5.9 | 11.8 / 0 | 11.8 / 0 |
+| LTU | 47 / 100 | 34 / 8.5 | 21.3 / 2.1 | 21.3 / 0 |
+| LVA | 19 / 133 | 31.6 / 5.3 | 21.1 / 0 | 15.8 / 0 |
+| NLD | 23 / 86 | 17.4 / 0 | 4.3 / 0 | 4.3 / 0 |
+| POL | 75 / 75 | 22.7 / 9.3 | 10.7 / 1.3 | 8 / 1.3 |
+| PRT (BASE) | 8,981 / 19,078 | 58.2 / 14.1 | 60.9* / 13.1* | 58.0* / 14.4* |
+| ROU | 30 / 122 | 30 / 0 | 23.3 / 0 | 6.7 / 0 |
+| SWE | 11 / 127 | 9.1 / 0 | 0 / 0 | 0 / 0 |
 
+v4 finds at least as many as v2 in each of the 20 countries outside Portugal.
 Negatives counted are the reliable ones (NIF, *certain*); per-country samples
 are small, so read single countries as direction, not level.
+
+## Read-only dry run on fontem-shared (2026-11-25)
+
+The rule's own retrieval and scoring (READ_ACCESS sessions, nothing written)
+on 1,778 shared companies, v2 and v4 on the same sample:
+
+| | proposals | assertions | p50 / p99 per company |
+|---|---|---|---|
+| v2 | 39 | 0 | 14 / 35 ms |
+| v4 | 64 | 11 | 16 / 43 ms |
+
+Assertions, read one by one: GE Medical Systems Polska ×2, Servier Polska
+Services, Boston Scientific SAS / BOSTON SCIENTIFICS SAS, SNEF / SNEF SA,
+(A.) Frauenrath Bauunternehmen GmbH, Paul Hartmann Polska, DANKUB, Gjensidige
+Forsikring's Swedish branch, Studio Tecnico Chirilli, and "1. Przedsiębiorstwo
+Robót Drogowo-Mostowych" — a generic name, but its one contract (the Kurzeszyn
+bypass, Łódź region, 2020) sits in the other side's region and years. v4 also
+proposes typos and legal forms written out (InterTIM, Hologic Iberia, Lippmann,
+Abbott Medical, Accord Healthcare). Wrong or doubtful proposals seen:
+"Městská část Praha 15" / "Praha 1" (two districts), "VICTORIA" / "VICTORIA
+SAS" (generic), "A. Frauenrath … GmbH" / "… GmbH & Co. KG" (a KG is not its
+general partner). v2 decisions v4 does not make: lot-prefixed "Część 1–7
+DEEP-WATER (Lider konsorcjum)" and two typos (Marazzato, Ferronerie).
 
 ## Findings for the owner (not changed here)
 
@@ -384,6 +418,10 @@ are small, so read single countries as direction, not level.
   are under-found.
 - Identical names stay with the fuzzy rule (94% of hand-labelled same-name
   pairs are one company).
+- Name-only pairs differing by a number ("Praha 15" / "Praha 1") can still be
+  proposed; `num_conflict` is a feature, not a veto.
+- "GmbH & Co. KG" / "sp. k." against its general partner: labellers split on
+  it (buyers drop "& Co. KG"); v4 proposes some, asserts none seen.
 
 ## Retrain and release
 
@@ -394,13 +432,13 @@ NEO4J_URI=... python -m ml.build_label_set labels_v2 --per-country 100 --control
     --strata similar=1 --seed 74 --anchors-per-pair 10 --exclude labels_v1/pairs.jsonl,labels_v1/auto.jsonl
 python -m ml.merge_labels hand-labels-v4.jsonl.gz --pairs labels_v1/pairs.jsonl labels_v2/pairs.jsonl \
     --verdicts labels_v1/labels_*.jsonl labels_v1/relabel_v1.jsonl labels_v2/labels_*.jsonl
-cat labels_v1/auto.jsonl labels_v2/auto.jsonl | gzip -n > graph-auto-v4.jsonl.gz
 python -m ml.train_v4 src/consolidator/ml/models/company_match_v4.json \
     tests/unit/fixtures/company_match_v4_golden.json report.json \
     --base base-pt-v4.jsonl.gz base-pt-pooled-v4.jsonl.gz \
-    --labels hand-labels-v4.jsonl.gz --auto graph-auto-v4.jsonl.gz
+    --labels hand-labels-v4.jsonl.gz
 MINIO_ENDPOINT=... python -m ml.publish 4 ml/releases/company-match-v4.json \
-    src/consolidator/ml/models/company_match_v4.json *-v4.jsonl.gz
+    src/consolidator/ml/models/company_match_v4.json base-pt-v4.jsonl.gz \
+    base-pt-pooled-v4.jsonl.gz hand-labels-v4.jsonl.gz
 ```
 
 # company-same-name — model card (v1, shipped off)

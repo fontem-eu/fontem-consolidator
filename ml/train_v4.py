@@ -9,8 +9,8 @@ Rows (every side a pooled SAME_AS cluster profile with the wide context):
 - labels: country-balanced graph pairs labelled by hand (ml/build_label_set.py,
   the labellers' verdicts merged by ml/merge_labels.py); "unsure" is dropped;
   controls carry their identifier truth, which also measures the labeller;
-- auto: graph pairs labelled by identifiers (conflicting VAT / LEI, or joined
-  by an identifier rule);
+- auto (not in the v4 release, see ml/README.md): graph pairs labelled by
+  identifiers (conflicting VAT / LEI, or joined by an identifier rule);
 - synthetic: one supplier's contracts split in two, a name varied (training
   only; not in the v4 release -- such pairs teach "shared contracts -> same",
   which a joint bid and its member also satisfy).
@@ -55,6 +55,10 @@ TRAIN_ONLY = {"synthetic"}
 # A search can return one generic record ("B&V", "UAB") against dozens of
 # others; past this many labelled pairs a record would outweigh its country.
 MAX_PER_RECORD = 5
+# Every labelled pair is also scored with BOTH sides' contracts hidden: two
+# register records (GLEIF, a register-only node) have none, and without these
+# copies no positive in the data looks like that (ml/README.md, v4).
+MASK_BOTH = "--no-mask-both" not in sys.argv
 # Country weighting (see weights()). Measured out of fold on the hand labels
 # (ml/README.md, v4): 0 cost Portugal a quarter of its recall, 1 took a third
 # of everyone else's; 0.45 kept both on the final data.
@@ -132,6 +136,12 @@ def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
         if both:
             a2, b2 = (a.without_context(), b) if rng.random() < 0.5 else (a, b.without_context())
             rows.append({**base, "x": pair_features_v4(a2, b2), "x1": pair_features(a2, b2),
+                         "masked": True, "regime": "name_only"})
+        if MASK_BOTH and (a.has_context or b.has_context):
+            # Two register records (GLEIF, a register-only node) carry no
+            # contracts at all; without this copy no positive ever looks like that.
+            a3, b3 = a.without_context(), b.without_context()
+            rows.append({**base, "x": pair_features_v4(a3, b3), "x1": pair_features(a3, b3),
                          "masked": True, "regime": "name_only"})
         counts[(base["country"], base["basis"], r["label"])] += 1
     return rows, counts
