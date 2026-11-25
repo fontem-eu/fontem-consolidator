@@ -396,28 +396,43 @@ def _years(p: Profile) -> tuple[int, int] | None:
     return (min(ys), max(ys)) if ys else None
 
 
-def _wide_context(a: Profile, b: Profile) -> list[float]:
-    ya, yb = _years(a), _years(b)
+def _log_tenders(p: Profile) -> float | None:
+    return None if p.tenders_median is None else math.log1p(p.tenders_median)
+
+
+def _what_they_sell(a: Profile, b: Profile) -> list[float]:
+    """Contract titles (characters, words) and procedures."""
     wa, wb = _title_words(a.titles), _title_words(b.titles)
-    ca, cb = (_char3(a.titles), _char3(b.titles)) if a.titles and b.titles else (set(), set())
-    co = (any(m in a.partners for m in b.member_ids) or any(m in b.partners for m in a.member_ids))
+    both_titled = bool(a.titles and b.titles)
+    ca, cb = (_char3(a.titles), _char3(b.titles)) if both_titled else (set(), set())
+    return [_jaccard(ca, cb) if ca and cb else NAN,
+            _jaccard(wa, wb) if wa and wb else NAN,
+            _cosine(wa, wb), _cosine(a.procedures, b.procedures)]
+
+
+def _how_they_win(a: Profile, b: Profile) -> list[float]:
+    """Competition, frameworks, EU funds, single bids, prices, size and years."""
+    ya, yb = _years(a), _years(b)
+    years = [abs(ya[0] - yb[0]), abs(ya[1] - yb[1])] if ya and yb else [NAN, NAN]
+    return [_gap(_log_tenders(a), _log_tenders(b)),
+            _gap(a.framework_share, b.framework_share), _gap(a.eu_share, b.eu_share),
+            _gap(a.single_bidder_share, b.single_bidder_share), _value_overlap(a, b),
+            math.log1p(min(a.contracts, b.contracts)), math.log1p(max(a.contracts, b.contracts)),
+            *years]
+
+
+def _who_with(a: Profile, b: Profile) -> list[float]:
+    """Partners in common, a contract won together, tenders in common."""
     both_contracts = a.has_context and b.has_context
-    return [
-        _jaccard(ca, cb) if ca and cb else NAN,
-        _jaccard(wa, wb) if wa and wb else NAN,
-        _cosine(wa, wb),
-        _cosine(a.procedures, b.procedures),
-        _gap(math.log1p(a.tenders_median) if a.tenders_median is not None else None,
-             math.log1p(b.tenders_median) if b.tenders_median is not None else None),
-        _gap(a.framework_share, b.framework_share), _gap(a.eu_share, b.eu_share),
-        _gap(a.single_bidder_share, b.single_bidder_share), _value_overlap(a, b),
-        math.log1p(min(a.contracts, b.contracts)), math.log1p(max(a.contracts, b.contracts)),
-        abs(ya[0] - yb[0]) if ya and yb else NAN, abs(ya[1] - yb[1]) if ya and yb else NAN,
-        _jaccard(a.partners, b.partners) if a.partners and b.partners else NAN,
-        float(len(a.partners.keys() & b.partners.keys())) if both_contracts else NAN,
-        float(co) if both_contracts else NAN,
-        float(len(set(a.tenders) & set(b.tenders))) if a.tenders and b.tenders else NAN,
-    ]
+    co = (any(m in a.partners for m in b.member_ids) or any(m in b.partners for m in a.member_ids))
+    return [_jaccard(a.partners, b.partners) if a.partners and b.partners else NAN,
+            float(len(a.partners.keys() & b.partners.keys())) if both_contracts else NAN,
+            float(co) if both_contracts else NAN,
+            float(len(set(a.tenders) & set(b.tenders))) if a.tenders and b.tenders else NAN]
+
+
+def _wide_context(a: Profile, b: Profile) -> list[float]:
+    return _what_they_sell(a, b) + _how_they_win(a, b) + _who_with(a, b)
 
 
 def pair_features_v4(a: Profile, b: Profile) -> list[float]:
