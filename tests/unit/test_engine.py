@@ -341,3 +341,39 @@ async def test_engine_handles_missing_entity():
     assert result.decisions == []
     rec.assert_not_awaited()
     driver.session.assert_not_called()
+
+
+class _PersonCandidateRule(_FakeRule):
+    name = "person_candidate"
+
+    async def find_candidates(self, entity):
+        return [Candidate(entity=Entity("Company", "p-2", {
+            "name": "Pessoa singular", "entity_kind": "NATURAL_PERSON"}), context={})]
+
+
+@pytest.mark.asyncio
+async def test_a_natural_person_is_never_consolidated():
+    """Every BASE natural-person supplier carries the same neutral label as
+    its name; a name rule would join them all. No rule runs for one."""
+    person = Entity("Company", "p-1", {"name": "Pessoa singular", "entity_kind": "NATURAL_PERSON"})
+    with patch("src.consolidator.engine.list_rules", return_value=[_FakeRule()]), patch(
+        "src.consolidator.engine.entities.load", AsyncMock(return_value=person),
+    ), patch("src.consolidator.engine.actions.execute", AsyncMock()) as execute:
+        result = await engine.consolidate(AsyncMock(), "neo4j", entity_type="Company",
+                                          entity_id="p-1")
+    assert result.rules_fired == 0 and result.decisions == []
+    execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_natural_person_is_never_a_candidate():
+    with patch("src.consolidator.engine.list_rules", return_value=[_PersonCandidateRule()]), patch(
+        "src.consolidator.engine.entities.load",
+        AsyncMock(return_value=Entity("Company", "gmr-A", {"name": "A"})),
+    ), patch("src.consolidator.engine.actions.execute", AsyncMock()) as execute, patch(
+        "src.consolidator.engine.audit.record_decision", AsyncMock(),
+    ):
+        result = await engine.consolidate(AsyncMock(), "neo4j", entity_type="Company",
+                                          entity_id="gmr-A")
+    assert result.decisions == []
+    execute.assert_not_called()
