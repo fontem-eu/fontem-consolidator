@@ -27,7 +27,8 @@ def test_read_buyer_groups_lots_and_keeps_the_cover_state():
     ])
     buyer = asyncio.run(graph.read_buyer(driver, "509574513"))
     assert [t.key for t in buyer.teds] == ["123456-2025"]
-    assert sorted((p.proc_id, len(p.contracts)) for p in buyer.bases) == [("7256", 2), ("base-pt:3", 1)]
+    groups = sorted((p.proc_id, len(p.contracts)) for p in buyer.bases)
+    assert groups == [("7256", 2), ("base-pt:3", 1)]
     assert buyer.state.covered_by == {"base-pt:1": {"999-2025"}}
     assert buyer.state.proposed == {("base-pt:2", "123456-2025"): "declined"}
     winner = buyer.bases[0].contracts[0].winners[0]
