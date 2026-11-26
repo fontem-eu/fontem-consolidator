@@ -1,4 +1,4 @@
-"""Publish a company-match release: datasets and weights to MinIO, manifest to git.
+"""Publish a model release (company-match, contract-cover, ...): datasets and weights to MinIO, manifest to git.
 
 The bytes live in MinIO (bucket ml-datasets, versioning on, private); git
 holds the manifest that names them by sha256, so a model in the repo points
@@ -52,6 +52,16 @@ SOURCES = {
                  "that fold to one string; labels = VAT (check digits, > 2 edits apart) / LEI / "
                  "register number / NIF, plus synthetic split positives; population features "
                  "from the serving read",
+    "cover-base": "BASE (IMPIC, dados.gov.pt) contratos 2012-2026 through fontem-api's loader "
+                  "(ml/build_cover_base.py): the UpsertContract fields + parties; natural "
+                  "persons' names included (internal; never shown in the UI)",
+    "cover-ted": "fontem-prod Neo4j (read-only): every current TED contract of a Portuguese "
+                 "buyer, as the cover matcher reads it (ml/dump_cover_ted.py)",
+    "cover-pairs": "every candidate (TED procedure, BASE procedure) pair with its 49 features "
+                   "(ml/build_cover_pairs.py over cover-base + cover-ted)",
+    "cover-labels": "hand-labelled cases (ml/cover_labelling_brief.md): one TED procedure, up "
+                    "to five BASE candidates, the labeller's verdict; rounds 1-2, hidden "
+                    "controls marked",
 }
 
 

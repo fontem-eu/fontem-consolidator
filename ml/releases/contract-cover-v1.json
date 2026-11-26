@@ -1,0 +1,45 @@
+{
+  "name": "contract-cover",
+  "version": "1",
+  "files": [
+    {
+      "file": "contract_cover_v1.json",
+      "sha256": "eeac3e89a57698a8af73ab8308945284c55b2d973e6ade78e145174557949af1",
+      "bytes": 463374,
+      "object": "s3://ml-datasets/contract-cover/v1/contract_cover_v1.json"
+    },
+    {
+      "file": "cover-base-v1.jsonl.gz",
+      "sha256": "83aed81d1994eb6701bc629afcfce7865bf7ffda6fa1d6949d9d4f083404f19f",
+      "bytes": 405854440,
+      "rows": 2299869,
+      "source": "BASE (IMPIC, dados.gov.pt) contratos 2012-2026 through fontem-api's loader (ml/build_cover_base.py): the UpsertContract fields + parties; natural persons' names included (internal; never shown in the UI)",
+      "object": "s3://ml-datasets/contract-cover/v1/cover-base-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-ted-v1.jsonl.gz",
+      "sha256": "7c5cab710e9134a52b0dc3e8d0f19b5cd1b63bcf1d44b43786f0f5e28125bdeb",
+      "bytes": 9282776,
+      "rows": 49200,
+      "source": "fontem-prod Neo4j (read-only): every current TED contract of a Portuguese buyer, as the cover matcher reads it (ml/dump_cover_ted.py)",
+      "object": "s3://ml-datasets/contract-cover/v1/cover-ted-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-pairs-v1.jsonl.gz",
+      "sha256": "edb9ad41f4688bd0af4a4bfe9c950fbff6e9edd2539cc24771f929235508b07e",
+      "bytes": 24993636,
+      "rows": 433266,
+      "source": "every candidate (TED procedure, BASE procedure) pair with its 49 features (ml/build_cover_pairs.py over cover-base + cover-ted)",
+      "object": "s3://ml-datasets/contract-cover/v1/cover-pairs-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-labels-v1.jsonl.gz",
+      "sha256": "a0a91d309493dbdc9bf34ea10472048965033ad2d86f14a7113a5cfe92230b51",
+      "bytes": 101195,
+      "rows": 1048,
+      "source": "hand-labelled cases (ml/cover_labelling_brief.md): one TED procedure, up to five BASE candidates, the labeller's verdict; rounds 1-2, hidden controls marked",
+      "object": "s3://ml-datasets/contract-cover/v1/cover-labels-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}
