@@ -10,7 +10,7 @@ starlette==1.10.0
 anyio==4.16.0
 uvicorn[standard]==0.54.0
 neo4j==6.4.1
-loguru==0.7.3
+loguru==0.8.0
 pydantic==2.14.3
 pydantic-settings==2.16.2
 httpx==0.28.1
