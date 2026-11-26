@@ -37,25 +37,27 @@ async def run(opts: argparse.Namespace, report) -> dict[str, int]:
             nifs = nifs[:opts.limit]
         started = time.monotonic()
         for i, nif in enumerate(nifs, 1):
-            buyer = await graph.read_buyer(driver, nif)
-            decisions, pairs = decide(buyer, tree_model)
-            totals["buyers"] += 1
-            totals["ted procedures"] += len(buyer.teds)
-            totals["base procedures"] += len(buyer.bases)
-            totals["pairs scored"] += len(pairs)
-            for d in decisions:
-                totals[d.action] += 1
-                if report is not None:
-                    report.write(json.dumps({"nif": nif, **d.__dict__}) + "\n")
-            if opts.write and decisions:
-                for k, v in (await write(driver, decisions)).items():
-                    totals[k] += v
+            totals.update(await _one_buyer(driver, nif, tree_model, opts.write, report))
             if i % 100 == 0:
                 logger.info("cover: {i}/{n} buyers, {t} ({s:.0f}s)", i=i, n=len(nifs),
                             t=dict(totals), s=time.monotonic() - started)
     finally:
         await close_driver()
     return dict(totals)
+
+
+async def _one_buyer(driver, nif: str, tree_model, write_: bool, report) -> collections.Counter:
+    buyer = await graph.read_buyer(driver, nif)
+    decisions, pairs = decide(buyer, tree_model)
+    counts = collections.Counter({"buyers": 1, "ted procedures": len(buyer.teds),
+                                  "base procedures": len(buyer.bases), "pairs scored": len(pairs)})
+    counts.update(d.action for d in decisions)
+    if report is not None:
+        for d in decisions:
+            report.write(json.dumps({"nif": nif, **d.__dict__}) + "\n")
+    if write_ and decisions:
+        counts.update(await write(driver, decisions))
+    return counts
 
 
 def main(argv: list[str] | None = None) -> None:

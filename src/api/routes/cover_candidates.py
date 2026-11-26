@@ -68,8 +68,8 @@ def _iso(value):
 async def list_cover_candidates(
     response: Response,
     status: Annotated[str, Query(pattern="^(pending|declined|approved)$")] = "pending",
-    limit: int = Query(default=50, le=200),
-    cursor: str | None = Query(default=None),
+    limit: Annotated[int, Query(le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
 ):
     """Proposed BASE -> TED duplicates, one row per (BASE procedure, TED procedure)."""
     driver = await get_driver()

@@ -242,26 +242,37 @@ class TedProcedure:  # pylint: disable=too-many-instance-attributes
         raw_nifs = [row.get("buyer_nif"), *(row.get("same_as_nifs") or [])]
         nifs = {_DIGITS.sub("", str(n)) for n in raw_nifs}
         kinds = row.get("history_kinds") or []
-        dates = [day(d) for d in row.get("history_dates") or []]
-        awards = [d for d, k in zip(dates, kinds) if d and k == "award"]
-        known = [d for d in dates if d]
-        first = min(awards) if awards else (min(known) if known else day(row.get("date")))
-        titles = [row.get("title"), *(n.get("title") for n in row.get("notices") or [])]
-        seen: dict[str, Title] = {}
-        for text in titles:
-            if text:
-                seen.setdefault(fold(text), Title(text))
+        first, last = _notice_dates(row)
         return TedProcedure(
             key=str(row["key"]), buyer_nifs=frozenset(n for n in nifs if len(n) == 9),
-            buyer_name=str(row.get("buyer") or ""), date=first,
-            last_date=max(known) if known else day(row.get("date")),
+            buyer_name=str(row.get("buyer") or ""), date=first, last_date=last,
             value=money(row.get("value")), estimated=money(row.get("estimated")),
             payable=money(row.get("payable")), cpv=row.get("cpv") or None,
             nuts=row.get("nuts") or None,
             procedure=row.get("procedure"), tenders=row.get("tenders"),
-            framework=row.get("framework"), titles=tuple(seen.values()),
+            framework=row.get("framework"), titles=_ted_titles(row),
             winners=_distinct(Party.of(w) for w in row.get("winners") or []),
             modification_only=bool(kinds) and "award" not in kinds)
+
+
+def _notice_dates(row: dict) -> tuple[dt.date | None, dt.date | None]:
+    """(the first award notice, else the first notice; the latest notice)."""
+    kinds = row.get("history_kinds") or []
+    dates = [day(d) for d in row.get("history_dates") or []]
+    known = [d for d in dates if d]
+    if not known:
+        return day(row.get("date")), day(row.get("date"))
+    awards = [d for d, k in zip(dates, kinds) if d and k == "award"]
+    return min(awards or known), max(known)
+
+
+def _ted_titles(row: dict) -> tuple[Title, ...]:
+    """The contract's title and every notice's, once each (by folded text)."""
+    seen: dict[str, Title] = {}
+    for text in [row.get("title"), *(n.get("title") for n in row.get("notices") or [])]:
+        if text:
+            seen.setdefault(fold(text), Title(text))
+    return tuple(seen.values())
 
 
 def _distinct(parties) -> tuple[Party, ...]:

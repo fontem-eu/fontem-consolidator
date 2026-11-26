@@ -197,8 +197,12 @@ def _value(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
         "v_payable": _abs(_log_ratio(base.value, ted.payable)),
         "v_effective": _abs(_log_ratio(base.effective, tv)),
         "v_exact": exact,
-        "log_value": math.log10(tv) if tv else (math.log10(base.value) if base.value else NAN),
+        "log_value": _magnitude(tv or base.value),
     }
+
+
+def _magnitude(value: float | None) -> float:
+    return math.log10(value) if value else NAN
 
 
 def _dates(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
@@ -294,26 +298,35 @@ def _competition(pairs: list[Pair], teds: list[TedProcedure]) -> None:
         by_base.setdefault(p.base.proc_id, []).append(p)
     dated = sorted(t.date for t in teds if t.date)
     for group in by_ted.values():
-        values = sorted(_value_key(p) for p in group)
-        titles = sorted((-_nz(p.x["t_char3"]) for p in group))
-        for p in group:
-            v = _value_key(p)
-            p.x["n_cands_ted"] = float(len(group))
-            p.x["value_rank_ted"] = float(values.index(v)) if v < 99 else NAN
-            p.x["title_rank_ted"] = float(titles.index(-_nz(p.x["t_char3"])))
-            others = [_value_key(o) for o in group if o is not p]
-            best_other = min(others, default=99.0)
-            p.x["value_gap_next"] = best_other - v if v < 99 and best_other < 99 else NAN
-            if p.ted.date:
-                lo = bisect.bisect_left(dated, p.ted.date - dt.timedelta(days=365))
-                hi = bisect.bisect_right(dated, p.ted.date + dt.timedelta(days=365))
-                p.x["buyer_ted_count"] = float(hi - lo)
+        _rank_ted_side(group, dated)
     for group in by_base.values():
         values = sorted(_value_key(p) for p in group)
         for p in group:
             v = _value_key(p)
             p.x["n_cands_base"] = float(len(group))
             p.x["value_rank_base"] = float(values.index(v)) if v < 99 else NAN
+
+
+def _rank_ted_side(group: list[Pair], dated: list[dt.date]) -> None:
+    """One TED procedure's candidates against each other, and how busy its buyer is."""
+    values = sorted(_value_key(p) for p in group)
+    titles = sorted(-_nz(p.x["t_char3"]) for p in group)
+    for p in group:
+        v = _value_key(p)
+        p.x["n_cands_ted"] = float(len(group))
+        p.x["value_rank_ted"] = float(values.index(v)) if v < 99 else NAN
+        p.x["title_rank_ted"] = float(titles.index(-_nz(p.x["t_char3"])))
+        best_other = min((_value_key(o) for o in group if o is not p), default=99.0)
+        p.x["value_gap_next"] = best_other - v if v < 99 and best_other < 99 else NAN
+        p.x["buyer_ted_count"] = _within_a_year(dated, p.ted.date)
+
+
+def _within_a_year(dated: list[dt.date], when: dt.date | None) -> float:
+    if not when:
+        return NAN
+    lo = bisect.bisect_left(dated, when - dt.timedelta(days=365))
+    hi = bisect.bisect_right(dated, when + dt.timedelta(days=365))
+    return float(hi - lo)
 
 
 def _nz(v: float) -> float:
