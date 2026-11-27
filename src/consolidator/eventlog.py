@@ -332,3 +332,47 @@ async def emit_retract_same_as_many(
             n=len(rows),
         )
         return 0
+
+
+def _emit_relationships_sync(rows: list[dict], producer: str) -> int:
+    """Insert UpsertRelationship events inside ONE transaction. ``rows``
+    carry src_iri / dst_iri / predicate / properties / domain."""
+    log = _get_log()
+    if log is None:
+        return 0
+    # Optional dep — see _get_log() for the same lazy-import rationale.
+    from fontem_event_schemas.builders import upsert_relationship  # pylint: disable=import-outside-toplevel
+    batch_id = uuid.uuid4()
+    with log.batch(batch_id, producer=producer) as emit:
+        for r in rows:
+            emit.upsert(
+                "UpsertRelationship",
+                iri=r["src_iri"],
+                domain=r["domain"],
+                payload=upsert_relationship(
+                    src_iri=r["src_iri"], dst_iri=r["dst_iri"],
+                    predicate=r["predicate"], properties=r.get("properties"),
+                ),
+            )
+    return len(rows)
+
+
+async def emit_relationships_many(
+    rows: list[dict],
+    producer: str = "fontem-consolidator",
+) -> int:
+    """Emit a batch of UpsertRelationship events in one transaction.
+
+    All-or-nothing, like emit_retract_same_as_many: the return value is
+    len(rows) or 0, and 0 tells the caller nothing landed. Failures are
+    logged, not raised.
+    """
+    if not rows:
+        return 0
+    try:
+        return await asyncio.to_thread(_emit_relationships_sync, rows, producer)
+    except Exception:  # pylint: disable=broad-exception-caught
+        logger.exception(
+            "eventlog: batched UpsertRelationship emit failed ({n} events)", n=len(rows),
+        )
+        return 0

@@ -485,3 +485,138 @@ of the week before 22:00 that day: 362 join names BASE gives one and the same
 NIF, none join names with different single NIFs, 59 carry names big suppliers
 appear under with mistyped NIFs (B. Braun, Medtronic, Roche — one firm each), 53
 are not in BASE. No provable false merge.
+
+# contract-cover — model card (v1, 2026-11-26)
+
+Which BASE (Portugal) procedure, if any, is the same procurement as a TED
+procedure: the matcher behind `(:Contract {source:'base-pt'})-[:COVERED_BY]->(:Contract)`,
+which every aggregate reads to count the pair once (gitops
+`docs/roadmap/base-pt-ingest.md`, phases 7–8). Code: `src/consolidator/cover/`;
+job: `python -m src.consolidator.cover [--write]`; review queue:
+`/cover-candidates`.
+
+## Unit and candidates (`cover/features.py`)
+
+A TED `:Contract` is a procedure; BASE has one record per contract (lot),
+grouped by `source_procedure_id`. The matcher compares a TED procedure with a
+BASE procedure **of the same buyer NIF** (the TED buyer's `national_id`, or a
+legacy SAME_AS neighbour's). A BASE procedure is a candidate when any of its
+contracts is signed 540 days before to 120 days after the TED award notice
+and something ties the pair: a value within ±40% (total, one lot or the base
+price), a winner (VAT, or token-set name ≥ 85), a shared reference number in
+the titles, or title words (Jaccard ≥ 0.25). The best 12 per TED procedure by
+a cheap hint are kept. On the 2026-11-25 extracts the strongest candidate
+(value to the euro and the winner) ranks first for 98.6% of the TED
+procedures that have one; 4% of TED procedures have no candidate.
+
+## Features (49, `FEATURES`)
+
+| group | features |
+|---|---|
+| value | log ratios to the TED value of the BASE total, the nearest lot, the lots the TED winners won, the base price, the effective price; TED estimate vs base price; payable value; exact to the euro |
+| dates | TED award notice minus first / last signing, portal publication, award decision; last TED notice; spread of the signings |
+| winners | VAT agreement / conflict, a TED winner among the BASE losing bidders, best name similarity, share of either side's winners matched, counts, natural person |
+| titles | char-3-gram and word Jaccard, shared / conflicting reference numbers, containment |
+| classification | CPV and NUTS prefix, procedure type, direct award, framework call-off, framework flags, tenders, lots, TED modification-only |
+| competition | candidates per TED procedure and per BASE procedure, the pair's value and title rank among them, gap to the next-best value, the buyer's TED procedures within a year |
+
+A buyer signs the same annual contract for the same value with the same
+winner year after year, so the evidence is often "the best of several
+near-misses": the competition features carry it. Missing is NaN.
+
+## Data (`ml/releases/contract-cover-v1.json`, MinIO `s3://ml-datasets/contract-cover/v1/`)
+
+BASE: the 2012–2026 bulk files through the loader's own functions
+(`ml/build_cover_base.py`, 2,299,869 contracts); TED: every current
+contract of a Portuguese buyer in fontem-prod, read-only (`ml/dump_cover_ted.py`,
+49,200). Candidates: `ml/build_cover_pairs.py` — 433,266 pairs, 44,459 TED
+procedures in 1,516 buyers (TED buyers without a NIF get one by name here
+only; production matches them once the authority rules join their buyer).
+
+Hand labels (`ml/cover_labelling_brief.md`, `ml/cover_dossiers.py`): one TED
+procedure with its best 4 candidates and one from ranks 5–12, letters
+shuffled; the labeller names the same-procurement candidates, none, or is
+unsure. Round 1 drew TED procedures by stratum (ambiguous 45%, weak 25%,
+clear 15%, other 15%); round 2 drew where the round-1 model was uncertain
+(45%), contested (25%), confident (20%, a fresh precision check) and low
+(10%) (`ml/cover_select.py`). 1,048 cases, 10 + 6 labellers:
+
+| | same | none | unsure |
+|---|---|---|---|
+| certain | 582 | 105 | |
+| likely | 207 | 87 | |
+| unsure | | | 67 |
+
+**Labeller accuracy on hidden controls** (value to the euro and the winner's
+VAT, all NIFs and VATs removed from the dossier): 64 of 64.
+
+## Training and calibration (`python -m ml.train_cover`)
+
+scikit-learn `HistGradientBoostingClassifier` (the company models'
+parameters), exported to `fontem-trees/1` JSON. 3,958 labelled pairs, 729
+positive. Folds by buyer (one buyer's procedures resemble each other).
+Thresholds from out-of-fold scores of the 2,127 *certain* negatives:
+`candidate` above all but 0.1%; `auto` above every certain negative the
+shipped rule could assert — one with no other pair of its case above
+`candidate` (a negative tied with its case's true pair is proposed, never
+asserted, by the rule). Both are 0.97314 (`auto` on raw scores would be
+0.99092): at this sample size the 0.1% band is empty, and proposals come
+only from the rule's ambiguity guards.
+
+## The rule (`cover/decide.choose`)
+
+Per BASE procedure, its best TED candidate above `candidate`: **assert** when
+above `auto`, the procedure's second-best TED is below `candidate`, and no
+other BASE procedure claims that TED procedure above `candidate`; otherwise
+**propose** for review. Every contract of an asserted procedure gets
+COVERED_BY; contracts already covered, and pairs a reviewer declined, are
+left alone.
+
+## Metrics (out-of-fold, the shipped rule per labelled case)
+
+| | found | false | false (certain negatives) |
+|---|---|---|---|
+| **asserted** | **59.7%** (435 / 729) | 3 (all *likely* labels) | **0** |
+| asserted or proposed | 60.0% | 5 | 2 |
+| rule "value to the euro + same VAT" | 26.2% | 63 | |
+
+AUC 0.989. By stratum (found when asserted): confident 90.9% (0 false; the
+fresh precision check), clear 93.3%, other 70.2%, weak 63.8%, contested 48.5%,
+ambiguous 45.3%, uncertain 31.5%, low 0% (6 positives in 171 pairs). The
+sample is weighted to hard cases; the population figure is below.
+
+**Offline dry run over every candidate pair** (the rule, the shipped model):
+28,967 BASE procedures asserted against 28,967 TED procedures — 68.0% of
+the TED procedures with candidates, 59% of all 49,200 Portuguese TED
+procedures; 1,091 BASE procedures proposed against 972 TED procedures (2.3%).
+
+## Known limits
+
+- TED framework agreements against BASE call-offs under them: labelled
+  *different* (a call-off is a later award), but few examples; the highest
+  scoring *likely* negative is one (0.9996).
+- A TED notice reporting one lot of a large BASE call-off procedure, to the
+  cent, is under-found (few such positives).
+- The previous year's identical contract (value within 2%, same winner,
+  signed 13 months before) is the hardest certain negative; the true one is
+  sometimes missing from BASE's window.
+- TED buyers with no NIF and no SAME_AS to one (about 6% of TED procedures)
+  are not matched in production.
+- No retraction path yet for a wrong asserted COVERED_BY (needs a relationship
+  retraction event in the schema and both sinks).
+
+## Retrain and release
+
+```sh
+cd ../fontem-api && .venv/bin/python ../fontem-consolidator/ml/build_cover_base.py \
+    <contratos dir> base_payloads.jsonl.gz
+NEO4J_URI=... python -m ml.dump_cover_ted ted_pt.jsonl            # fontem-prod, read-only
+python -m ml.build_cover_pairs base_payloads.jsonl.gz ted_pt.jsonl work
+python -m ml.cover_dossiers work ted_pt.jsonl r1 600 10 11        # -> labellers
+python -m ml.cover_select work/pairs.jsonl.gz <r1 model> picks.jsonl 384 21 --exclude r1/cases.jsonl
+python -m ml.cover_dossiers work ted_pt.jsonl r2 384 6 22 --exclude r1/cases.jsonl --pick picks.jsonl
+python -m ml.train_cover src/consolidator/ml/models/contract_cover_v1.json \
+    tests/unit/fixtures/contract_cover_v1_golden.json report.json \
+    --pairs work/pairs.jsonl.gz --cases r1/cases.jsonl r2/cases.jsonl \
+    --labels r1/labels_*.jsonl r2/labels_*.jsonl
+```

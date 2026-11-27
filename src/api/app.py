@@ -7,6 +7,7 @@ from starlette.responses import Response
 
 from src.api.routes.candidates import router as candidates_router
 from src.api.routes.consolidate import router as consolidate_router
+from src.api.routes.cover_candidates import router as cover_candidates_router
 from src.api.routes.decisions import router as decisions_router
 from src.api.routes.dispatch import router as dispatch_router
 from src.api.routes.fiscal_id import router as fiscal_id_router
@@ -33,6 +34,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="fontem-consolidator", version="0.1.0", lifespan=lifespan)
 app.include_router(consolidate_router)
 app.include_router(candidates_router)
+app.include_router(cover_candidates_router)
 app.include_router(decisions_router)
 app.include_router(dispatch_router)
 app.include_router(fiscal_id_router)
