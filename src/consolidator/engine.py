@@ -10,7 +10,7 @@ from prometheus_client import Counter
 
 from src.config import settings
 from src.consolidator import actions, audit, entities, eventlog
-from src.consolidator.rules.base import Decision, Entity
+from src.consolidator.rules.base import Decision
 from src.consolidator.rules.registry import list_rules
 
 # `match_only` skips rules with action="enrich" (the per-entity name
@@ -95,10 +95,6 @@ async def _flush_pending_events(
         )
 
 
-def _natural_person(entity: Entity) -> bool:
-    return (entity.properties or {}).get("entity_kind") == "NATURAL_PERSON"
-
-
 async def consolidate(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
     driver: AsyncDriver,
     database: str,
@@ -145,14 +141,6 @@ async def consolidate(  # pylint: disable=too-many-arguments,too-many-locals,too
     # request returns, so a crash before the flush is redelivered and redone.
     # Both accumulate for the lifetime of this run and are consumed
     # together at the end: one is audited, the other emitted.
-    if _natural_person(entity):
-        # A supplier who is a person (Portugal's BASE withholds their tax
-        # number): `name` is a neutral label every such node shares, so a
-        # name rule would join them all. Never consolidated, either side.
-        return ConsolidationResult(
-            run_id=run_id, entity_type=entity_type, entity_id=entity_id, decisions=[], rules_fired=0
-        )
-
     decisions_recorded: list[dict] = []
     pending_events: list[dict] = []
     rules_fired = 0
@@ -188,8 +176,6 @@ async def consolidate(  # pylint: disable=too-many-arguments,too-many-locals,too
                 continue
             if not is_self and candidate.entity.id in handled_targets:
                 continue  # already had a higher-confidence rule fire
-            if _natural_person(candidate.entity):
-                continue
 
             decision: Decision = await rule.resolve(entity, candidate)
 
