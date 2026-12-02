@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import collections
 import json
+import os
 import sys
 import time
 
@@ -69,6 +70,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--model", default=str(MODEL_PATH))
     parser.add_argument("--report", help="write one JSON line per decision here")
     opts = parser.parse_args(argv)
+    if opts.write and not os.environ.get("EVENTS_DATABASE_URL"):
+        # Without the event log every assertion would be dropped while the
+        # run looked successful (the emitter no-ops when it is unset).
+        parser.error("--write needs EVENTS_DATABASE_URL: assertions go out as events")
     if opts.report:
         with open(opts.report, "w", encoding="utf-8") as fh:
             totals = asyncio.run(run(opts, fh))

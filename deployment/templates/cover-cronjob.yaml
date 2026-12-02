@@ -1,0 +1,75 @@
+{{- if (.Values.cover | default dict).enabled }}
+{{- /*
+The cover job (src/consolidator/cover): BASE contracts matched to the TED
+procedure that already reports them. Runs after the BASE load
+(fontem-api's etl-base-pt), one buyer NIF at a time; COVERED_BY goes out
+as UpsertRelationship events (the Neo4j sink writes the edge and stamps
+`covered`), proposals as COVERED_BY_CANDIDATE for the review queue.
+
+cover.write false (the default) is a dry run: READ_ACCESS sessions only,
+counts in the log. With cover.write the job needs the event log, so
+EVENTS_DATABASE_URL is always set here, whatever eventEmitEnabled says.
+*/}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: consolidator-cover
+  labels:
+    app: consolidator-cover
+    component: cover
+spec:
+  suspend: {{ .Values.cover.suspended | default false }}
+  schedule: {{ .Values.cover.schedule | default "30 6 * * 1" | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ .Values.cover.deadlineSeconds | default 21600 }}
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: consolidator-cover
+            component: cover
+          annotations:
+            linkerd.io/inject: disabled
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: regcred
+          containers:
+            - name: cover
+              image: contribute.void42.internal/fontem/fontem-consolidator:{{ .Values.version }}
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "src.consolidator.cover"{{ if .Values.cover.write }}, "--write"{{ end }}]
+              env:
+                - name: CONSOLIDATOR_NEO4J_URI
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_URI
+                - name: CONSOLIDATOR_NEO4J_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_USER
+                - name: CONSOLIDATOR_NEO4J_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_PASSWORD
+                - name: EVENTS_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fontem-postgres-credentials
+                      key: EVENTS_DATABASE_URL
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: {{ .Values.cover.memRequest | default "512Mi" }}
+                limits:
+                  cpu: "1"
+                  memory: {{ .Values.cover.memLimit | default "2Gi" }}
+{{- end }}

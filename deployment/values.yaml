@@ -16,3 +16,11 @@ mlMatchPooling: false
 mlMatchWide: false
 # Its same-name counterpart (rules/company/ml_same_name.py), off for the same reason.
 mlSameNameEnabled: false
+# The BASE -> TED cover job (templates/cover-cronjob.yaml). Off by default:
+# an environment turns it on once BASE is loaded there. write: false is a
+# read-only dry run.
+cover:
+  enabled: false
+  suspended: false
+  write: false
+  schedule: "30 6 * * 1"
