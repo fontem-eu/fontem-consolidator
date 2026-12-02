@@ -11,7 +11,7 @@ ROW = {
     "ted": {"contract_key": "123456-2025", "title": "Lavandaria", "value_eur": 236343.29,
             "winners": ["CJR, LDA"]},
     "base": [{"contract_key": "base-pt:1", "title": "Lavandaria", "value_eur": 236343.29,
-              "winners": ["Pessoa singular"]}],
+              "winners": ["Mónica Gonçalves"]}],
 }
 
 
@@ -22,8 +22,6 @@ def test_list_returns_one_row_per_procedure_pair(client):
         r = c.get("/cover-candidates?limit=10")
     assert r.status_code == 200
     assert r.json() == [ROW]
-    query = driver.session.return_value.__aenter__.return_value.run.call_args.args[0]
-    assert "private_name" not in query
 
 
 def test_approve_emits_covered_by_for_every_contract(client):

@@ -9,8 +9,6 @@ the training rows and the run-time read cannot drift apart.
         <contratos dir> base_payloads.jsonl.gz [first_year last_year]
 
 The contratos dir holds ``contratosYYYY.zip`` (``python -m src.etl.fetch_base_pt``).
-Winners and bidders keep a natural person's real name, which the matcher
-reads (as ``private_name``) and never writes.
 """
 
 import gzip

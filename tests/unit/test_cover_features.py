@@ -51,9 +51,8 @@ def test_vat_forms_compare_equal():
     assert pt_vat(None, "500326517", "ESP") is None and pt_vat() is None
 
 
-def test_a_natural_person_is_compared_by_the_private_name():
-    p = Party.of({"name": "Pessoa singular", "private_name": "Mónica Gonçalves",
-                  "entity_kind": "NATURAL_PERSON"})
+def test_a_natural_person_is_compared_by_name():
+    p = Party.of({"name": "Mónica Gonçalves", "entity_kind": "NATURAL_PERSON"})
     assert p.person and p.folded == "monica goncalves"
 
 
