@@ -12,9 +12,6 @@ or fall together.
 - **decline**: the proposals are marked declined -- kept, so the matcher
   never proposes the pair again -- and ``covered`` is recomputed: it stays
   true only while the contract has a COVERED_BY or another pending proposal.
-
-Natural persons appear by their public label ("Pessoa singular"): every
-field below is projected explicitly and ``private_name`` is never read.
 """
 
 from datetime import datetime, timezone

@@ -13,7 +13,7 @@ TED = {"key": "123456-2025", "buyer_nif": "509574513", "same_as_nifs": [], "buye
 def _base(key, proc, covered_by=(), proposed=()):
     return {"k": {"contract_key": key, "source_procedure_id": proc, "value_eur": 500.0,
                   "signed_date": "2025-06-05", "title": "Lavandaria"},
-            "winners": [{"name": "Pessoa singular", "private_name": "Mónica Gonçalves",
+            "winners": [{"name": "Mónica Gonçalves",
                          "entity_kind": "NATURAL_PERSON"}],
             "bidders": [], "covered_by": list(covered_by), "proposed": list(proposed)}
 

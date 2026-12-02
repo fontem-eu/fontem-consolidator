@@ -53,7 +53,7 @@ UNWIND buyers AS a
 MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.is_current = true AND k.source IS NULL
 """ + TED_RETURN
 
-_PARTY = ".name, .private_name, .vat, .registered_as, .country, .entity_kind"
+_PARTY = ".name, .vat, .registered_as, .country, .entity_kind"
 _BASE_BY_NIF = f"""
 MATCH (a:Authority) WHERE a.national_id = $nif AND a.country = 'PRT'
 MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.source = $source

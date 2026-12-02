@@ -74,10 +74,9 @@ class Party:
     @staticmethod
     def of(row: dict) -> "Party":
         """A winner or bidder row: graph ``Company`` fields, or the offline
-        builder's (``name``, ``vat``, ``person``). A natural person's real
-        name is in ``private_name``; the matcher reads it and never writes it."""
+        builder's (``name``, ``vat``, ``person``)."""
         person = bool(row.get("person")) or row.get("entity_kind") == "NATURAL_PERSON"
-        name = row.get("private_name") or row.get("name") or ""
+        name = row.get("name") or ""
         vat = pt_vat(row.get("vat"), row.get("registered_as"), row.get("country"))
         return Party(str(name), vat, person)
 
