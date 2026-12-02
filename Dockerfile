@@ -1,5 +1,5 @@
 # ── build: venv + void42 CA folded into the trust bundle ─────────────────────
-FROM cgr.void42.internal/chainguard/python:latest-dev@sha256:98a454b333973e5829d56719e22ea0a27588264e905c2884b51d720e8d030c4b AS build
+FROM cgr.void42.internal/chainguard/python:latest-dev@sha256:c9e227728a89287915761e95a34202b24a1d0f025fba002b28541ce8d0c8ef25 AS build
 USER root
 ENV PIP_INDEX_URL=https://nexus.void42.internal/repository/pypi-proxy/simple/ \
     PIP_TRUSTED_HOST=nexus.void42.internal
