@@ -113,3 +113,15 @@ def test_a_failed_batch_reports_nothing_landed(monkeypatch):
     monkeypatch.setattr(eventlog, "_get_log", lambda: _Log(fail=True))
     rows = relationship_rows([Decision("assert", "base-pt:1", "T", "P", 0.99, 0.0)])
     assert asyncio.run(eventlog.emit_relationships_many(rows)) == 0
+
+
+def test_write_without_an_event_log_refuses_to_run(monkeypatch, capsys):
+    from src.consolidator.cover import __main__ as job  # pylint: disable=import-outside-toplevel
+    monkeypatch.delenv("EVENTS_DATABASE_URL", raising=False)
+    try:
+        job.main(["--write", "--nif", "509574513"])
+    except SystemExit as exit_:
+        assert exit_.code == 2
+    else:
+        raise AssertionError("--write ran without an event log")
+    assert "EVENTS_DATABASE_URL" in capsys.readouterr().err
