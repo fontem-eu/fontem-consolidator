@@ -72,4 +72,15 @@ spec:
                 limits:
                   cpu: "1"
                   memory: {{ .Values.cover.memLimit | default "2Gi" }}
+          # Where the environment puts its pods, as the Deployments do: in
+          # fontem-prod no cluster policy places them, and without these
+          # the job lands on the full development nodes.
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
 {{- end }}
