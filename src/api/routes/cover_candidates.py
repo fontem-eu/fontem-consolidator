@@ -1,4 +1,5 @@
-"""The review queue for BASE contracts the cover matcher proposes as TED duplicates.
+"""The review queue for register contracts (Portugal's BASE, France's DECP)
+the cover matcher proposes as TED duplicates; "BASE" below is either.
 
 ``(base)-[:COVERED_BY_CANDIDATE {status}]->(ted)`` is written per BASE
 contract by ``src.consolidator.cover``; a reviewer decides per BASE
@@ -23,6 +24,7 @@ from pydantic import BaseModel
 from src.config import settings
 from src.consolidator import audit, eventlog
 from src.consolidator.cover.decide import Decision
+from src.consolidator.cover.registers import of_contract
 from src.consolidator.cover.write import relationship_rows
 from src.consolidator.neo4j.client import get_driver
 
@@ -40,7 +42,7 @@ RETURN procedure, confidence, runner_up, detected_at,
        t {{.contract_key, .title, .value_eur, .publication_date, .cpv, .procedure_type,
           .tenders_received, .ted_publication_number,
           winners: [(t)-[:AWARDED_TO]->(w:Company) | w.name]}} AS ted,
-       [k IN bases | k {{.contract_key, .source_id, .title, .value_eur, .signed_date,
+       [k IN bases | k {{.contract_key, .source, .source_id, .title, .value_eur, .signed_date,
                        .publication_date, .cpv, .procedure_type_raw, .base_price_eur,
                        winners: {_PARTIES}}}] AS base
 """
@@ -117,7 +119,8 @@ async def decide_cover(body: CoverDecision):
                      for r in settled]
         emitted = await eventlog.emit_relationships_many(relationship_rows(decisions))
     await audit.record_review(
-        decision_type="manual_cover_" + status, rule_name="contract_cover_v1",
+        decision_type="manual_cover_" + status,
+        rule_name=of_contract(settled[0]["base"]).method,
         entity_type="Contract", source_id=procedure_id, target_id=ted_key,
         reviewer=body.reviewer, review_note=body.note,
         confidence=max(float(r["confidence"] or 0.0) for r in settled),

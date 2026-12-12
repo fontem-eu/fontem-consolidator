@@ -1,0 +1,61 @@
+{
+  "name": "contract-cover-fr",
+  "version": "1",
+  "files": [
+    {
+      "file": "contract_cover_fr_v1.json",
+      "sha256": "f2cf0acc1c0bb21e74580ee66d89b172a18d64fd977649ce2ea0613bfffbe658",
+      "bytes": 467043,
+      "object": "s3://ml-datasets/contract-cover-fr/v1/contract_cover_fr_v1.json"
+    },
+    {
+      "file": "cover-decp-fr-v1.jsonl.gz",
+      "sha256": "86edf24bf9889a3f54573d075ab638603c213e69ebf8279bed8f3d89ff799c23",
+      "bytes": 170318570,
+      "rows": 1594365,
+      "source": "France's DECP (decp-processing's consolidated Parquet on data.gouv.fr, 2026-12-11) through fontem-api's loader (ml/build_cover_decp.py): the UpsertContract fields + parties",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-decp-fr-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-ted-fr-v1.jsonl.gz",
+      "sha256": "006d3a1bc28472e8e893b1c2f6b7cfea473ee3d6e7239a179cca18bf1c3270ea",
+      "bytes": 72166843,
+      "rows": 289473,
+      "source": "fontem-prod Neo4j (read-only): every current TED contract of a French buyer published since 2018-06, as the cover matcher reads it (ml/dump_cover_ted.py)",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-ted-fr-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-ted-buyers-fr-v1.jsonl.gz",
+      "sha256": "bf968f8f55fbd69cad7342e292075906fcc15e38feaab77be4706300dd86e7b9",
+      "bytes": 36355,
+      "rows": 1290,
+      "source": "TED authority -> SIREN where the contracts published in both settle it (fontem-api decp_fr_buyers)",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-ted-buyers-fr-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-pairs-fr-v1.jsonl.gz",
+      "sha256": "5d518683007fa0e28d5326af83344af8fbf1e38e54c19bb9832b565899a1b3e8",
+      "bytes": 100917255,
+      "rows": 1530204,
+      "source": "every candidate (TED procedure, DECP procedure) pair with its 60 features (ml/build_cover_pairs.py --register decp-fr over cover-decp-fr + cover-ted-fr)",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-pairs-fr-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-labels-fr-v1.jsonl.gz",
+      "sha256": "041174247f6def85ec259da200e08d5a8790ab2ffd728fb6e2b5ab77e31550ac",
+      "bytes": 104603,
+      "rows": 744,
+      "source": "hand-labelled cases (ml/cover_labelling_brief_fr.md): one TED procedure, up to seven DECP candidates, the labeller's verdict; rounds 1-2, hidden controls marked, three verdicts adjudicated",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-labels-fr-v1.jsonl.gz"
+    },
+    {
+      "file": "cover-audit-fr-v1.jsonl.gz",
+      "sha256": "4956159583b6cf813baa60668457475decb59f07cb7f2066ea0ca74f9a21e0b3",
+      "bytes": 9204,
+      "rows": 200,
+      "source": "200 random assertions of the final model, judged blind",
+      "object": "s3://ml-datasets/contract-cover-fr/v1/cover-audit-fr-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

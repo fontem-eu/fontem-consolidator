@@ -1,8 +1,10 @@
 """Every candidate (TED procedure, BASE procedure) pair with its features, one buyer at a time.
 
 usage: python -m ml.build_cover_pairs <base_payloads.jsonl.gz> <ted.jsonl> <workdir>
+           [--register decp-fr] [--buyers buyers.json] [--part 0/3]
 
-Inputs: ``ml/build_cover_base.py`` (BASE, as the loader emits it) and
+Inputs: ``ml/build_cover_base.py`` (BASE, as the loader emits it; DECP:
+``ml/build_cover_decp.py``) and
 ``ml/dump_cover_ted.py`` (TED, as the run time reads it). Writes
 ``<workdir>/pairs.jsonl.gz`` — what ``cover.features.candidates`` yields for
 every buyer — and keeps the BASE rows sorted by buyer
@@ -14,16 +16,18 @@ BASE buyer's name agrees token for token (typos allowed, places not:
 "Sertã" is not "Serpa"). The run time does not do this — it reads the
 NIF, or a legacy SAME_AS to an authority carrying one — so those TED
 procedures train the model but are matched in production only once the
-authority rules join their buyer.
+authority rules join their buyer. France needs no such guess: ``--buyers``
+maps the TED authorities without a SIREN to the one their contracts show
+(fontem-api ``decp_fr_buyers``, the links production asserts).
 """
 
 from __future__ import annotations
 
+import argparse
 import collections
 import gzip
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -31,8 +35,9 @@ import time
 from rapidfuzz import fuzz, process
 from rapidfuzz.distance import JaroWinkler
 
-from src.consolidator.cover.features import FEATURES, candidates
+from src.consolidator.cover.features import candidates
 from src.consolidator.cover.procedures import BaseContract, BaseProcedure, TedProcedure
+from src.consolidator.cover.registers import BASE_PT, REGISTERS, Register
 from src.consolidator.ml.text import fold
 
 _STOP = {"de", "da", "do", "dos", "das", "e", "a", "o", "sa", "s", "lda", "l", "ip", "i", "p",
@@ -63,20 +68,27 @@ def buyer_names(base_path: str) -> dict[str, str]:
     return {name: c.most_common(1)[0][0] for name, c in counts.items() if name}
 
 
-def ted_by_buyer(ted_path: str, by_name: dict[str, str]) -> tuple[dict, collections.Counter]:
+def ted_by_buyer(ted_path: str, by_name: dict[str, str], register: Register = BASE_PT,
+                 identified: dict[str, str] | None = None) -> tuple[dict, collections.Counter]:
+    """The TED procedures of each buyer number, and how each was found.
+    ``identified`` maps a TED authority to its number (--buyers)."""
+    identified = identified or {}
     teds: dict[str, list[TedProcedure]] = collections.defaultdict(list)
     how: collections.Counter = collections.Counter()
     choices = list(by_name)
     with open(ted_path, encoding="utf-8") as fh:
         for line in fh:
             row = json.loads(line)
-            t = TedProcedure.of(row)
-            nif = re.sub(r"\D", "", str(row.get("buyer_nif") or ""))
-            if len(nif) == 9:
-                how["direct"] += 1
+            t = TedProcedure.of(row, register.number)
+            nif = identified.get(str(row.get("buyer_id"))) or register.number(row.get("buyer_nif"))
+            if nif:
+                how["identified" if row.get("buyer_id") in identified else "direct"] += 1
             elif t.buyer_nifs:
                 nif = sorted(t.buyer_nifs)[0]
                 how["same_as"] += 1
+            elif not by_name:
+                how["unresolved"] += 1
+                continue
             else:
                 name = fold(t.buyer_name)
                 best = None
@@ -134,26 +146,45 @@ def procedures(nif: str, rows: list[dict]) -> list[BaseProcedure]:
     return list(procs.values())
 
 
-def main() -> None:
-    base_path, ted_path, work = sys.argv[1:4]
+def main() -> None:  # pylint: disable=too-many-locals
+    """Read both sides, write the pairs."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("base")
+    parser.add_argument("ted")
+    parser.add_argument("work")
+    parser.add_argument("--register", choices=sorted(REGISTERS), default=BASE_PT.source)
+    parser.add_argument("--buyers", help="JSON: TED authority_id -> buyer number")
+    parser.add_argument("--part", default="0/1", help="i/n: every n-th buyer from the i-th, "
+                        "into pairs-<i>.jsonl.gz (cat them into pairs.jsonl.gz)")
+    opts = parser.parse_args()
+    part, parts = (int(v) for v in opts.part.split("/"))
+    register, work = REGISTERS[opts.register], opts.work
+    identified = {}
+    if opts.buyers:
+        with open(opts.buyers, encoding="utf-8") as fh:
+            identified = json.load(fh)
     os.makedirs(work, exist_ok=True)
     started = time.monotonic()
-    teds, how = ted_by_buyer(ted_path, buyer_names(base_path))
+    by_name = buyer_names(opts.base) if register is BASE_PT else {}
+    teds, how = ted_by_buyer(opts.ted, by_name, register, identified)
     print("TED buyers", dict(how), file=sys.stderr, flush=True)
     stats: collections.Counter = collections.Counter()
-    with gzip.open(f"{work}/pairs.jsonl.gz", "wt") as out:
-        for nif, rows in by_buyer(sort_by_buyer(base_path, set(teds), work)):
+    name = f"pairs-{part}" if parts > 1 else "pairs"
+    with gzip.open(f"{work}/{name}.jsonl.gz", "wt") as out:
+        for i, (nif, rows) in enumerate(by_buyer(sort_by_buyer(opts.base, set(teds), work))):
+            if i % parts != part:
+                continue
             procs = procedures(nif, rows)
             pairs = candidates(teds[nif], procs)
             for p in pairs:
                 out.write(json.dumps({"ted": p.ted.key, "proc": p.base.proc_id, "buyer": nif,
                                       "hint": round(p.hint, 4),
-                                      "x": [None if v != v else round(v, 5) for v in p.vector()]})
+                                      "x": [None if v != v else round(v, 5) for v in p.vector(register.features)]})
                           + "\n")
             stats.update(buyers=1, pairs=len(pairs), base_procedures=len(procs))
             if stats["buyers"] % 200 == 0:
                 print(dict(stats), f"{time.monotonic() - started:.0f}s", file=sys.stderr, flush=True)
-    print("features", len(FEATURES), dict(stats), file=sys.stderr)
+    print("features", len(register.features), dict(stats), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,21 @@ SOURCES = {
     "cover-labels": "hand-labelled cases (ml/cover_labelling_brief.md): one TED procedure, up "
                     "to five BASE candidates, the labeller's verdict; rounds 1-2, hidden "
                     "controls marked",
+    "cover-decp-fr": "France's DECP (decp-processing's consolidated Parquet on data.gouv.fr, "
+                     "2026-12-11) through fontem-api's loader (ml/build_cover_decp.py): the "
+                     "UpsertContract fields + parties",
+    "cover-ted-fr": "fontem-prod Neo4j (read-only): every current TED contract of a French buyer "
+                    "published since 2018-06, as the cover matcher reads it "
+                    "(ml/dump_cover_ted.py)",
+    "cover-ted-buyers-fr": "TED authority -> SIREN where the contracts published in both settle "
+                           "it (fontem-api decp_fr_buyers)",
+    "cover-pairs-fr": "every candidate (TED procedure, DECP procedure) pair with its 60 features "
+                      "(ml/build_cover_pairs.py --register decp-fr over cover-decp-fr + "
+                      "cover-ted-fr)",
+    "cover-labels-fr": "hand-labelled cases (ml/cover_labelling_brief_fr.md): one TED procedure, "
+                       "up to seven DECP candidates, the labeller's verdict; rounds 1-2, hidden "
+                       "controls marked, three verdicts adjudicated",
+    "cover-audit-fr": "200 random assertions of the final model, judged blind",
 }
 
 

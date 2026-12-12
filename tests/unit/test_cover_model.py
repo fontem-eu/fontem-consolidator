@@ -1,4 +1,4 @@
-"""The shipped contract-cover model, read by the runtime evaluator.
+"""The shipped contract-cover models, read by the runtime evaluator.
 
 ml/train_cover.py records what scikit-learn predicted for 300 training rows;
 replaying them keeps the evaluator and the trees in step (a NaN routed the
@@ -11,21 +11,25 @@ from pathlib import Path
 
 import pytest
 
-from src.consolidator.cover.decide import MODEL_PATH
-from src.consolidator.cover.features import FEATURES
+from src.consolidator.cover.registers import REGISTERS
 from src.consolidator.ml import model as ml_model
 
-GOLDEN = Path(__file__).with_name("fixtures") / "contract_cover_v1_golden.json"
+_FIXTURES = Path(__file__).with_name("fixtures")
+
+
+@pytest.fixture(scope="module", name="register", params=sorted(REGISTERS))
+def _register(request):
+    return REGISTERS[request.param]
 
 
 @pytest.fixture(scope="module", name="shipped")
-def _shipped() -> ml_model.TreeModel:
-    return ml_model.load(MODEL_PATH)
+def _shipped(register) -> ml_model.TreeModel:
+    return ml_model.load(register.model)
 
 
-def test_evaluator_reproduces_scikit_learn(shipped):
-    golden = json.loads(GOLDEN.read_text())
-    assert golden["model"] == MODEL_PATH.name
+def test_evaluator_reproduces_scikit_learn(register, shipped):
+    golden = json.loads((_FIXTURES / f"{register.model.stem}_golden.json").read_text())
+    assert golden["model"] == register.model.name
     rows = golden["rows"]
     assert len(rows) >= 100
     assert any(v is None for row in rows for v in row["x"])  # missing values are exercised
@@ -34,8 +38,8 @@ def test_evaluator_reproduces_scikit_learn(shipped):
         assert shipped.probability(x) == pytest.approx(row["p"], abs=1e-9)
 
 
-def test_the_model_reads_the_features_the_matcher_computes(shipped):
-    assert shipped.features == FEATURES
+def test_the_model_reads_the_features_the_matcher_computes(register, shipped):
+    assert shipped.features == register.features
 
 
 def test_assert_is_never_below_propose(shipped):

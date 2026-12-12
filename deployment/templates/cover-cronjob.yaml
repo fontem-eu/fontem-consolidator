@@ -1,37 +1,41 @@
-{{- if (.Values.cover | default dict).enabled }}
 {{- /*
-The cover job (src/consolidator/cover): BASE contracts matched to the TED
-procedure that already reports them. Runs after the BASE load
-(fontem-api's etl-base-pt), one buyer NIF at a time; COVERED_BY goes out
-as UpsertRelationship events (the Neo4j sink writes the edge and stamps
-`covered`), proposals as COVERED_BY_CANDIDATE for the review queue.
+The cover jobs (src/consolidator/cover): a national register's contracts
+matched to the TED procedure that already reports them. One per register:
+`cover` for Portugal's BASE, after fontem-api's etl-base-pt, and
+`coverDecpFr` for France's DECP, after etl-decp-fr. One buyer at a time (a
+NIF, a SIREN); COVERED_BY goes out as UpsertRelationship events (the Neo4j
+sink writes the edge and stamps `covered`), proposals as
+COVERED_BY_CANDIDATE for the review queue.
 
-cover.write false (the default) is a dry run: READ_ACCESS sessions only,
-counts in the log. With cover.write the job needs the event log, so
-EVENTS_DATABASE_URL is always set here, whatever eventEmitEnabled says.
+write false (the default) is a dry run: READ_ACCESS sessions only, counts in
+the log. With write the job needs the event log, so EVENTS_DATABASE_URL is
+always set here, whatever eventEmitEnabled says.
 */}}
+{{- define "consolidator.coverJob" -}}
+{{- $root := .root -}}
+{{- $cover := .cover -}}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  namespace: {{ .Release.Namespace }}
-  name: consolidator-cover
+  namespace: {{ $root.Release.Namespace }}
+  name: {{ .name }}
   labels:
-    app: consolidator-cover
+    app: {{ .name }}
     component: cover
 spec:
-  suspend: {{ .Values.cover.suspended | default false }}
-  schedule: {{ .Values.cover.schedule | default "30 6 * * 1" | quote }}
+  suspend: {{ $cover.suspended | default false }}
+  schedule: {{ $cover.schedule | default "30 6 * * 1" | quote }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      activeDeadlineSeconds: {{ .Values.cover.deadlineSeconds | default 21600 }}
+      activeDeadlineSeconds: {{ $cover.deadlineSeconds | default 21600 }}
       backoffLimit: 1
       template:
         metadata:
           labels:
-            app: consolidator-cover
+            app: {{ .name }}
             component: cover
           annotations:
             linkerd.io/inject: disabled
@@ -41,9 +45,9 @@ spec:
             - name: regcred
           containers:
             - name: cover
-              image: contribute.void42.internal/fontem/fontem-consolidator:{{ .Values.version }}
+              image: contribute.void42.internal/fontem/fontem-consolidator:{{ $root.Values.version }}
               imagePullPolicy: IfNotPresent
-              command: ["python", "-m", "src.consolidator.cover"{{ if .Values.cover.write }}, "--write"{{ end }}]
+              command: ["python", "-m", "src.consolidator.cover", "--register", {{ .register | quote }}{{ if $cover.write }}, "--write"{{ end }}]
               env:
                 - name: CONSOLIDATOR_NEO4J_URI
                   valueFrom:
@@ -68,19 +72,26 @@ spec:
               resources:
                 requests:
                   cpu: 250m
-                  memory: {{ .Values.cover.memRequest | default "512Mi" }}
+                  memory: {{ $cover.memRequest | default "512Mi" }}
                 limits:
                   cpu: "1"
-                  memory: {{ .Values.cover.memLimit | default "2Gi" }}
+                  memory: {{ $cover.memLimit | default "2Gi" }}
           # Where the environment puts its pods, as the Deployments do: in
           # fontem-prod no cluster policy places them, and without these
           # the job lands on the full development nodes.
-          {{- with .Values.nodeSelector }}
+          {{- with $root.Values.nodeSelector }}
           nodeSelector:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- with .Values.tolerations }}
+          {{- with $root.Values.tolerations }}
           tolerations:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+{{- end }}
+{{- if (.Values.cover | default dict).enabled }}
+{{ include "consolidator.coverJob" (dict "root" . "cover" .Values.cover "name" "consolidator-cover" "register" "base-pt") }}
+{{- end }}
+{{- if (.Values.coverDecpFr | default dict).enabled }}
+---
+{{ include "consolidator.coverJob" (dict "root" . "cover" .Values.coverDecpFr "name" "consolidator-cover-decp-fr" "register" "decp-fr") }}
 {{- end }}

@@ -1,9 +1,11 @@
-"""A TED procedure and a BASE (Portugal) procedure, as the cover matcher reads them.
+"""A TED procedure and a register's procedure, as the cover matcher reads them.
 
 A TED ``:Contract`` is a procedure: one node per procedure, its value the
 total awarded. BASE publishes one record per contract (a lot, usually), all
 of one procedure sharing ``source_procedure_id``. The matcher compares a TED
-procedure with a BASE procedure, so the BASE side is the group.
+procedure with a BASE procedure, so the BASE side is the group. France's
+DECP is read the same way (its loader groups the lots, the register names no
+procedure); "BASE" below stands for either register.
 
 Both are built from plain dicts whose keys are the graph's property names
 (the BASE ones are the loader's ``UpsertContract`` payload fields, which the
@@ -18,32 +20,77 @@ import html
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import Callable
 
 from src.consolidator.ml.text import fold
 
 _DIGITS = re.compile(r"\D")
+# The lots a (folded) title names: "lot n 7", "lots 3 et 4", "lote 2".
+_LOT = re.compile(r"\blot(?:e|es|s)?\s+(?:n\s+|no\s+)?0*(\d{1,3})\b")
+_LOT_TAIL = re.compile(r"\s*\blot(?:e|es|s)?\b.*$")
+_YEAR = re.compile(r"\b(20[0-3]\d)\b")
 # A reference number in a title: "5010033938", "CP 12/2023", "P.026/2024".
 _REFERENCE = re.compile(r"\d+(?:[./-]\d+)*")
 _TITLE_STOP = frozenset({
     "para", "com", "sem", "dos", "das", "nos", "nas", "pela", "pelo", "uma", "entre", "sobre",
     "contrato", "lote", "lotes", "servicos", "servico", "prestacao", "aquisicao", "fornecimento",
     "empreitada", "concurso", "publico", "procedimento", "acordo", "quadro", "ajuste", "direto",
+    # French
+    "pour", "avec", "sans", "des", "les", "aux", "sur", "dans", "par", "une", "leurs",
+    "lot", "lots", "marche", "marches", "accord", "cadre", "travaux", "prestation", "prestations",
+    "services", "service", "fourniture", "fournitures", "mise", "oeuvre",
 })
+_CALL_OFF_PT = "ao abrigo de acordo"
+_CALL_OFF_FR = "subsequent"
+_DIRECT_PT = ("ajuste direto", "consulta previa", "consulta prévia")
 
 
-def pt_vat(vat: object = None, registered_as: object = None, country: object = None) -> str | None:
-    """A supplier's VAT as one comparable string: "PT" + the 9-digit NIF for a
-    Portuguese one (from the VAT or, in Portugal, the register number), the
-    VAT uppercased without spaces otherwise."""
+def supplier_number(vat: object = None, registered_as: object = None,
+                    country: object = None) -> str | None:
+    """A supplier's number as one comparable string: "PT" + the 9-digit NIF
+    for a Portuguese one (from the VAT or, in Portugal, the register number),
+    "FR" + the SIREN for a French one (from a SIREN, a SIRET, or the VAT that
+    holds it), the VAT uppercased without spaces otherwise."""
     raw = re.sub(r"\s", "", str(vat or "")).upper()
-    if raw.startswith("PT") and len(_DIGITS.sub("", raw)) == 9:
-        return "PT" + _DIGITS.sub("", raw)
+    digits = _DIGITS.sub("", raw)
+    if raw.startswith("PT") and len(digits) == 9:
+        return "PT" + digits
+    if raw.startswith("FR") and len(raw) == 13 and raw[4:].isdigit():
+        return "FR" + raw[4:]
+    reg = _DIGITS.sub("", str(registered_as or ""))
+    if country in ("FRA", "FR"):
+        number = next((n for n in (reg, digits) if len(n) in (9, 14)), None)
+        if number:
+            return "FR" + number[:9]
     if raw:
         return raw
-    reg = _DIGITS.sub("", str(registered_as or ""))
     if len(reg) == 9 and country in (None, "PRT", "PT"):
         return "PT" + reg
     return None
+
+
+def nif(raw: object) -> str | None:
+    """A Portuguese buyer's NIF: nine digits."""
+    digits = _DIGITS.sub("", str(raw or ""))
+    return digits if len(digits) == 9 else None
+
+
+def siren(raw: object) -> str | None:
+    """A French buyer's SIREN, from a SIREN, a SIRET or a French VAT; also
+    from a SIRET that lost its last digit (TED holds Paris as 2175000160001).
+    Only one that passes the check digit: TED buyers also carry their
+    platform's own numbers."""
+    text = re.sub(r"[\s.\-/]", "", str(raw or "")).upper()
+    if len(text) == 13 and text.startswith("FR"):
+        text = text[4:]
+    if not text.isdigit() or len(text) not in (9, 13, 14):
+        return None
+    digits = text[:9]
+    total = 0
+    for i, digit in enumerate(reversed(digits)):
+        n = int(digit) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    return digits if total % 10 == 0 and digits != "0" * 9 else None
 
 
 def day(raw: object) -> dt.date | None:
@@ -77,7 +124,7 @@ class Party:
         builder's (``name``, ``vat``, ``person``)."""
         person = bool(row.get("person")) or row.get("entity_kind") == "NATURAL_PERSON"
         name = row.get("name") or ""
-        vat = pt_vat(row.get("vat"), row.get("registered_as"), row.get("country"))
+        vat = supplier_number(row.get("vat"), row.get("registered_as"), row.get("country"))
         return Party(str(name), vat, person)
 
 
@@ -98,6 +145,23 @@ class Title:
     def char3(self) -> frozenset[str]:
         t = self.folded
         return frozenset(t[i:i + 3] for i in range(len(t) - 2))
+
+    @cached_property
+    def lots(self) -> frozenset[str]:
+        """The lot numbers the title names."""
+        return frozenset(_LOT.findall(self.folded))
+
+    @cached_property
+    def years(self) -> frozenset[str]:
+        """The years the title names."""
+        return frozenset(_YEAR.findall(self.folded))
+
+    @cached_property
+    def root(self) -> str:
+        """The procurement's own title: what comes before "lot ...", when
+        that says something."""
+        root = _LOT_TAIL.sub("", self.folded)
+        return root if len(root) >= 12 else self.folded
 
     @cached_property
     def references(self) -> frozenset[str]:
@@ -137,6 +201,19 @@ class BaseContract:  # pylint: disable=too-many-instance-attributes
     def date(self) -> dt.date | None:
         """When it happened: signed, else published on the portal."""
         return self.signed or self.published
+
+    @property
+    def direct(self) -> bool:
+        """Awarded without a call for competition."""
+        raw = (self.raw_procedure or "").lower()
+        return self.procedure == "neg-wo-call" or any(d in raw for d in _DIRECT_PT)
+
+    @property
+    def call_off(self) -> bool:
+        """An order under a framework agreement: BASE says it in the
+        procedure, DECP in the contract's nature ("marché subséquent")."""
+        return ((self.raw_procedure or "").lower().startswith(_CALL_OFF_PT)
+                or _CALL_OFF_FR in fold(self.contract_type or ""))
 
     @staticmethod
     def of(row: dict) -> "BaseContract":
@@ -237,13 +314,14 @@ class TedProcedure:  # pylint: disable=too-many-instance-attributes
     modification_only: bool
 
     @staticmethod
-    def of(row: dict) -> "TedProcedure":
+    def of(row: dict, number: Callable[[object], str | None] = nif) -> "TedProcedure":
+        """``number`` reads the buyer's number in its country (nif, siren)."""
         raw_nifs = [row.get("buyer_nif"), *(row.get("same_as_nifs") or [])]
-        nifs = {_DIGITS.sub("", str(n)) for n in raw_nifs}
+        nifs = {number(n) for n in raw_nifs} - {None}
         kinds = row.get("history_kinds") or []
         first, last = _notice_dates(row)
         return TedProcedure(
-            key=str(row["key"]), buyer_nifs=frozenset(n for n in nifs if len(n) == 9),
+            key=str(row["key"]), buyer_nifs=frozenset(nifs),
             buyer_name=str(row.get("buyer") or ""), date=first, last_date=last,
             value=money(row.get("value")), estimated=money(row.get("estimated")),
             payable=money(row.get("payable")), cpv=row.get("cpv") or None,
