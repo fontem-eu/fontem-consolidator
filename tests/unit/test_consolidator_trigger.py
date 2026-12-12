@@ -16,10 +16,13 @@ Covers the cycle-prevention contract:
 # is passed positionally to each test by pytest's intended pattern.
 # unused-argument: handler stubs take `req` to match the httpx
 # transport signature even when they don't read it.
-# pylint: disable=import-outside-toplevel,redefined-outer-name,unused-argument
+# protected-access: the repeat tests stand in for the events connection.
+# pylint: disable=import-outside-toplevel,redefined-outer-name,unused-argument,protected-access
 from __future__ import annotations
 
+import json
 import os
+from contextlib import contextmanager
 from unittest.mock import patch
 
 import httpx
@@ -175,7 +178,6 @@ def test_concurrent_dispatch_threadpool(trigger):
 
     def handler(req: httpx.Request) -> httpx.Response:
         body = req.read()
-        import json
         seq = json.loads(body).get("seq")
         # Hold the worker briefly so the executor actually has to
         # use multiple threads to drain the batch — without this
@@ -222,3 +224,88 @@ def test_contract_events_are_not_dispatched(trigger):
     ):
         trigger.handle(batch)
     assert not posted
+
+
+# ── repeats ────────────────────────────────────────────────────────────
+
+
+class _Offsets:
+    """The trigger's events connection, as far as reading the sink's offset
+    goes: how far it is, and whether the read had its own transaction."""
+
+    def __init__(self, trigger, graph_seq):
+        self.graph_seq = graph_seq
+        self.transactions = 0
+        trigger.config.upstream_consumer = "neo4j_sink"
+        trigger._read_offset = lambda name: self.graph_seq if name == "neo4j_sink" else 0
+        trigger._connect = lambda: self
+
+    @contextmanager
+    def transaction(self):
+        yield
+        self.transactions += 1
+
+
+def _handled(trigger, batch, status=200) -> list[int]:
+    """Run one batch; the seqs that were posted, in order."""
+    posted: list[int] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seq = json.loads(req.content)["seq"]
+        posted.append(seq)
+        return httpx.Response(status(seq) if callable(status) else status, json={})
+
+    with patch("src.consolidator.trigger.consumer.httpx.Client", _client_factory(handler)):
+        try:
+            trigger.handle(batch)
+        except httpx.HTTPStatusError:
+            pass
+    return sorted(posted)
+
+
+def test_an_entity_restated_by_a_rescan_is_consolidated_once(trigger):
+    offsets = _Offsets(trigger, graph_seq=900)
+    first = [_envelope(10, "UpsertCompany"), _envelope(11, "UpsertCompany"),
+             _envelope(12, "UpsertFiling", payload={"gmr_id": "abc"}),
+             _envelope(13, "UpsertCompany", payload={"gmr_id": "other"})]
+    assert _handled(trigger, first) == [10, 13]
+    assert _handled(trigger, [_envelope(500, "UpsertCompany")]) == []
+    assert offsets.transactions == 2  # else the offset commit would nest in the read
+
+
+def test_what_the_graph_got_after_the_run_is_consolidated_again(trigger):
+    offsets = _Offsets(trigger, graph_seq=100)
+    assert _handled(trigger, [_envelope(10, "UpsertCompany")]) == [10]
+    offsets.graph_seq = 300
+    assert _handled(trigger, [_envelope(100, "UpsertCompany")]) == []
+    assert _handled(trigger, [_envelope(101, "UpsertCompany")]) == [101]
+
+
+def test_a_company_and_an_authority_with_one_id_are_two_entities(trigger):
+    _Offsets(trigger, graph_seq=900)
+    batch = [_envelope(10, "UpsertCompany", payload={"gmr_id": "x"}),
+             _envelope(11, "UpsertAuthority", payload={"authority_id": "x"})]
+    assert _handled(trigger, batch) == [10, 11]
+
+
+def test_a_failed_run_covers_nothing(trigger):
+    _Offsets(trigger, graph_seq=900)
+    batch = [_envelope(10, "UpsertCompany", payload={"gmr_id": "fine"}),
+             _envelope(11, "UpsertCompany")]
+    _handled(trigger, batch, status=lambda seq: 500 if seq == 11 else 200)
+    assert _handled(trigger, batch) == [11]
+
+
+def test_without_an_upstream_nothing_is_known_to_be_a_repeat(trigger):
+    batch = [_envelope(10, "UpsertCompany"), _envelope(11, "UpsertCompany")]
+    assert _handled(trigger, batch) == [10, 11]
+    assert _handled(trigger, batch) == [10, 11]
+
+
+def test_the_memory_is_bounded(trigger, monkeypatch):
+    from src.consolidator.trigger import consumer
+    monkeypatch.setattr(consumer, "_REMEMBERED", 2)
+    _Offsets(trigger, graph_seq=900)
+    for seq, gmr_id in enumerate(("a", "b", "a", "c"), start=10):
+        _handled(trigger, [_envelope(seq, "UpsertCompany", payload={"gmr_id": gmr_id})])
+    assert [entity_id for _, entity_id in trigger._seen_to] == ["a", "c"]
