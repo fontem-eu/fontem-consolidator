@@ -10,6 +10,10 @@ COVERED_BY_CANDIDATE for the review queue.
 write false (the default) is a dry run: READ_ACCESS sessions only, counts in
 the log. With write the job needs the event log, so EVENTS_DATABASE_URL is
 always set here, whatever eventEmitEnabled says.
+
+BASE's job does not name its register, it is the command's default: this
+chart renders from main everywhere, so prod gets a template change before it
+gets the image that understands a new argument.
 */}}
 {{- define "consolidator.coverJob" -}}
 {{- $root := .root -}}
@@ -47,7 +51,7 @@ spec:
             - name: cover
               image: contribute.void42.internal/fontem/fontem-consolidator:{{ $root.Values.version }}
               imagePullPolicy: IfNotPresent
-              command: ["python", "-m", "src.consolidator.cover", "--register", {{ .register | quote }}{{ if $cover.write }}, "--write"{{ end }}]
+              command: ["python", "-m", "src.consolidator.cover"{{ with .register }}, "--register", {{ . | quote }}{{ end }}{{ if $cover.write }}, "--write"{{ end }}]
               env:
                 - name: CONSOLIDATOR_NEO4J_URI
                   valueFrom:
@@ -89,7 +93,7 @@ spec:
           {{- end }}
 {{- end }}
 {{- if (.Values.cover | default dict).enabled }}
-{{ include "consolidator.coverJob" (dict "root" . "cover" .Values.cover "name" "consolidator-cover" "register" "base-pt") }}
+{{ include "consolidator.coverJob" (dict "root" . "cover" .Values.cover "name" "consolidator-cover" "register" "") }}
 {{- end }}
 {{- if (.Values.coverDecpFr | default dict).enabled }}
 ---
