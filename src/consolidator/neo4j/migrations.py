@@ -53,7 +53,7 @@ INDEX_CYPHER = [
     # 2026-09-19 it ordered by coalesce(..., 1970) instead, which no index
     # can serve: every page was a full label scan plus a sort despite
     # this index. Never-swept entities, absent from the index, are found
-    # by a separate, less frequent scan: sweeper._page_unstamped.)
+    # by a separate, less frequent look: sweeper._page_unstamped.)
     "CREATE INDEX company_last_consolidated IF NOT EXISTS "
     "FOR (c:Company) ON (c.last_consolidated_at)",
     "CREATE INDEX authority_last_consolidated IF NOT EXISTS "

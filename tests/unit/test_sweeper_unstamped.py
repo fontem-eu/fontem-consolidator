@@ -1,8 +1,9 @@
 """Never-swept entities: found by their own scan, less often than pages.
 
 They are the only entities the last_consolidated_at index can't find, so
-looking for them is a full label scan. The loop must still sweep them
-first -- that is the rotation contract -- but not pay that scan per page.
+looking for them reads the label, a slice at a time. The loop must still
+sweep them first -- that is the rotation contract -- but not pay for a look
+per page, and never stop the rotation because a look failed.
 """
 # protected-access: the loop's helpers are module internals.
 # pylint: disable=protected-access
@@ -12,6 +13,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from neo4j.exceptions import ClientError
 
 from src.consolidator import sweeper
 from src.consolidator.engine import ConsolidationResult
@@ -33,7 +35,11 @@ async def _loop(unstamped_pages, stalest_pages, *, page_size=3,  # pylint: disab
 
     async def page_unstamped(*_a, **_k):
         calls["unstamped"] += 1
-        return unstamped.pop(0) if unstamped else []
+        calls.setdefault("after", []).append(_a[-1])
+        found = unstamped.pop(0) if unstamped else []
+        if isinstance(found, Exception):
+            raise found
+        return found, f"k{calls['unstamped']}"
 
     async def page_stalest(*_a, **_k):
         calls["stalest"] += 1
@@ -124,6 +130,23 @@ async def test_lag_reads_as_far_behind_as_possible_while_never_swept_wait():
     assert values[0] == 1.7e9          # the never-swept page
     assert values[1:] == [7.0, 7.0]    # index pages: old-1, then the empty stop page
     assert calls["lag"] == calls["stalest"]
+
+
+@pytest.mark.asyncio
+async def test_each_look_goes_on_where_the_last_one_stopped():
+    _, calls = await _loop([["n1", "n2", "n3"], ["n4"]], [["old"]], page_size=3)
+    assert calls["after"] == ["", "k1"]
+
+
+@pytest.mark.asyncio
+async def test_a_look_that_times_out_does_not_stop_the_rotation():
+    """2026-12-12: the look ran into Neo4j's transaction timeout every time,
+    was retried every time, and prod swept no company for hours."""
+    timed_out = ClientError("Neo.ClientError.Transaction.TransactionTimedOut")
+    now = {"t": 1000.0}
+    seen, calls = await _loop([timed_out], [["old-1"], ["old-2"]], clock=lambda: now["t"])
+    assert seen == ["old-1", "old-2"]
+    assert calls["unstamped"] == 1  # and it is not tried again before it is due
 
 
 def test_scan_interval_comes_from_the_environment(monkeypatch):

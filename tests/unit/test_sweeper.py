@@ -34,7 +34,7 @@ def _no_unstamped():
     """The loop looks for never-swept entities before paging the index.
     These tests drive the index path, so that look finds none; the tests
     for the never-swept path patch it themselves."""
-    with patch.object(sweeper, "_page_unstamped", AsyncMock(return_value=[])):
+    with patch.object(sweeper, "_page_unstamped", AsyncMock(return_value=([], ""))):
         yield
 
 
@@ -139,16 +139,40 @@ async def test_page_stalest_orders_oldest_first():
     assert params == {"page": 200}
 
 
+class _SliceResult:
+    def __init__(self, record):
+        self._record = record
+
+    async def single(self):
+        return self._record
+
+
+async def _unstamped_look(record, page_size=3):
+    driver = _FakeDriver(lambda q, p: _SliceResult(record))
+    found = await _real_page_unstamped(driver, "neo4j", "Company", "gmr_id", page_size, "k0")
+    return found, driver.queries[0]
+
+
 @pytest.mark.asyncio
-async def test_page_unstamped_finds_the_never_swept():
-    driver = _FakeDriver(lambda q, p: _AsyncResult([{"id": "new-1"}]))
-    ids = await _real_page_unstamped(driver, "neo4j", "Company", "gmr_id", 1000)
-    assert ids == ["new-1"]
-    query, params = driver.queries[0]
-    assert "n.last_consolidated_at IS NULL" in query
-    assert "n.name IS NOT NULL" in query
-    assert "ORDER BY" not in query  # nothing to order: stops at the LIMIT
-    assert params == {"page": 1000}
+async def test_page_unstamped_reads_one_slice_and_says_where_it_stopped():
+    """The whole label does not fit in a transaction: 5.9M companies."""
+    found, (query, params) = await _unstamped_look(
+        {"seen": sweeper._UNSTAMPED_SLICE, "last": "k9", "ids": ["k4", "k2"]})
+    assert found == (["k2", "k4"], "k9")
+    assert "n.gmr_id > $after" in query and "LIMIT $slice" in query
+    assert "n.last_consolidated_at IS NULL" in query and "n.name IS NOT NULL" in query
+    assert params == {"after": "k0", "slice": sweeper._UNSTAMPED_SLICE, "page": 3}
+
+
+@pytest.mark.asyncio
+async def test_page_unstamped_goes_on_from_a_full_page_and_starts_over_at_the_end():
+    full, _ = await _unstamped_look(
+        {"seen": sweeper._UNSTAMPED_SLICE, "last": "k9", "ids": ["k1", "k2", "k3"]})
+    assert full == (["k1", "k2", "k3"], "k3")  # k4..k9 may hold more
+    end, _ = await _unstamped_look({"seen": 12, "last": "k9", "ids": ["k1"]})
+    assert end == (["k1"], "")
+    empty, _ = await _unstamped_look({"seen": 0, "last": None, "ids": []})
+    assert empty == ([], "")
 
 
 @pytest.mark.asyncio

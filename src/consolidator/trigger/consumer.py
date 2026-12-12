@@ -14,6 +14,14 @@ idempotent. The whole batch's offset only commits once every
 event in it has succeeded; if any one fails the batch retries
 (individual successful events are no-ops on retry).
 
+Repeats: consolidate() reads the entity from Neo4j, never from the
+event, so one run covers every event the Neo4j sink had applied by
+then. Later events for that entity, up to that point in the log, are
+passed over. A rescan of TED re-states a company once per notice, and
+the trigger falls days behind it (8.6M events on 2026-12-12); by the
+time it gets to a company, the first run has already seen them all.
+Remembered in memory: a restart only means doing some again.
+
 Failure handling:
   * 2xx, 409                → success.
   * 5xx, network error      → raise; ``is_retryable`` classifies these
@@ -36,11 +44,14 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from fontem_event_schemas import EventEnvelope
 from fontem_events.consumer import EventConsumer
+from prometheus_client import Counter
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +69,29 @@ INPUT_TYPES: frozenset[str] = frozenset({
     "DeleteFiling",
 })
 
+# The entity an event asks to consolidate: its label and the payload field
+# that holds its id, as src/api/routes/dispatch.py maps them.
+_ENTITY: dict[str, tuple[str, str]] = {
+    "UpsertCompany": ("Company", "gmr_id"),
+    "UpsertFiling": ("Company", "gmr_id"),
+    "UpsertAuthority": ("Authority", "authority_id"),
+}
+
+# Entities remembered as consolidated, the longest unseen forgotten first.
+# About 200 bytes each.
+_REMEMBERED = 1_000_000
+
+REPEATS = Counter(
+    "consolidator_trigger_repeats_total",
+    "Events passed over: their entity was consolidated after the graph had them",
+)
+
+
+def _entity(ev: EventEnvelope) -> tuple[str, str] | None:
+    label, field = _ENTITY.get(ev.event_type, (None, None))
+    entity_id = ev.payload.get(field) if field else None
+    return (label, str(entity_id)) if entity_id else None
+
 
 class ConsolidatorTrigger(EventConsumer):
     """Walks ``events.entity_events`` and triggers consolidation
@@ -72,6 +106,9 @@ class ConsolidatorTrigger(EventConsumer):
         self.concurrency = max(1, int(
             os.environ.get("CONSOLIDATOR_TRIGGER_CONCURRENCY", "10")
         ))
+        # entity -> the last seq the graph held when it was consolidated
+        self._seen_to: OrderedDict[tuple[str, str], int] = OrderedDict()
+        self._seen_lock = threading.Lock()
 
     def is_retryable(self, exc: Exception) -> bool:
         """Is this the consolidator being unavailable, not a bad event?
@@ -91,6 +128,50 @@ class ConsolidatorTrigger(EventConsumer):
             return code == 429 or 500 <= code < 600
         return False
 
+    def _graph_holds(self) -> int:
+        """The seq up to which the Neo4j sink has applied the log; 0 when no
+        upstream consumer is configured, and then nothing is a repeat."""
+        if not self.config.upstream_consumer:
+            return 0
+        # A transaction of its own, or the batch's offset commit would nest
+        # in the one this read leaves open. (no-member: pylint loses psycopg's
+        # Connection on its way through the base class.)
+        with self._connect().transaction():  # pylint: disable=no-member
+            return self._read_offset(self.config.upstream_consumer)
+
+    def _without_repeats(self, events: list[EventEnvelope],
+                         graph_seq: int) -> list[EventEnvelope]:
+        """The events whose entity still needs a run: the first per entity,
+        unless an earlier run already covered it."""
+        out, asked = [], set()
+        for ev in events:
+            entity = _entity(ev)
+            if entity is None or ev.seq > graph_seq:
+                out.append(ev)
+            elif entity in asked or self._covered(entity, ev.seq):
+                REPEATS.inc()
+            else:
+                out.append(ev)
+                asked.add(entity)
+        return out
+
+    def _covered(self, entity: tuple[str, str], seq: int) -> bool:
+        with self._seen_lock:
+            if self._seen_to.get(entity, 0) < seq:
+                return False
+            self._seen_to.move_to_end(entity)
+            return True
+
+    def _remember(self, ev: EventEnvelope, graph_seq: int) -> None:
+        entity = _entity(ev)
+        if entity is None or ev.seq > graph_seq:
+            return
+        with self._seen_lock:
+            self._seen_to[entity] = graph_seq
+            self._seen_to.move_to_end(entity)
+            while len(self._seen_to) > _REMEMBERED:
+                self._seen_to.popitem(last=False)
+
     def handle(self, batch: list[EventEnvelope]) -> None:
         # Filter early — we don't want to spend executor slots on
         # events the trigger will skip.
@@ -102,6 +183,9 @@ class ConsolidatorTrigger(EventConsumer):
                     "batch: skipped=%d (all non-INPUT_TYPES)", skipped,
                 )
             return
+        graph_seq = self._graph_holds()
+        asked = len(to_dispatch)
+        to_dispatch = self._without_repeats(to_dispatch, graph_seq)
 
         # One httpx.Client per worker so connection pools don't
         # serialise between threads. The Client itself is thread-safe
@@ -120,16 +204,16 @@ class ConsolidatorTrigger(EventConsumer):
                 # list() forces all futures to surface their results
                 # (and raise on first failure).
                 results = list(pool.map(
-                    lambda ev: self._dispatch(client, ev),
+                    lambda ev: self._dispatch(client, ev, graph_seq),
                     to_dispatch,
                 ))
         logger.debug(
-            "batch: dispatched=%d skipped=%d (concurrency=%d)",
-            len(results), skipped, self.concurrency,
+            "batch: dispatched=%d repeats=%d skipped=%d (concurrency=%d)",
+            len(results), asked - len(to_dispatch), skipped, self.concurrency,
         )
 
     def _dispatch(
-        self, client: httpx.Client, ev: EventEnvelope,
+        self, client: httpx.Client, ev: EventEnvelope, graph_seq: int = 0,
     ) -> None:
         body = {
             "seq": ev.seq,
@@ -148,8 +232,10 @@ class ConsolidatorTrigger(EventConsumer):
                 "dispatch seq=%s type=%s → 409 (treated as success)",
                 ev.seq, ev.event_type,
             )
+            self._remember(ev, graph_seq)
             return
         r.raise_for_status()
+        self._remember(ev, graph_seq)
         logger.info(
             "dispatch seq=%s type=%s → %s",
             ev.seq, ev.event_type, r.status_code,

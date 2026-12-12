@@ -222,22 +222,41 @@ async def _page_stalest(
         return [record["id"] async for record in result if record["id"] is not None]
 
 
-async def _page_unstamped(
-    driver: AsyncDriver, database: str, label: str, key: str, page_size: int
-) -> list[str]:
+#: Nodes one look for never-swept entities reads. Prod's 5.9M companies take
+#: longer to read than the 90 s a transaction gets, whole: 50,000 took 5-8 s
+#: from a cold cache on 2026-12-12.
+_UNSTAMPED_SLICE = 50_000
+
+
+@dataclass
+class _UnstampedLook:
+    """Where the search for never-swept entities stands, per label."""
+
+    due: float = 0.0  # monotonic time of the next look
+    after: str = ""   # the key the last one stopped at; "" is the beginning
+
+
+async def _page_unstamped(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    driver: AsyncDriver, database: str, label: str, key: str, page_size: int, after: str,
+) -> tuple[list[str], str]:
     """Entities never swept at all: the stalest there are, and invisible
-    to the index. A label scan, but one that stops at the LIMIT, so it is
-    cheap exactly when it matters (after a reset or a big import, when
-    they are everywhere) and a full scan only when there are few."""
+    to the index. Reads the next ``_UNSTAMPED_SLICE`` nodes of the label in
+    key order; returns the never-swept among them, at most ``page_size``, and
+    the key to go on from ("" once the end is reached)."""
     query = (
-        f"MATCH (n:{label}) "
-        f"WHERE n.last_consolidated_at IS NULL AND {_named(label)} "
-        f"RETURN n.{key} AS id "
-        "LIMIT $page"
+        f"MATCH (n:{label}) WHERE n.{key} > $after "
+        f"WITH n ORDER BY n.{key} LIMIT $slice "
+        f"WITH n.{key} AS id, (n.last_consolidated_at IS NULL AND {_named(label)}) AS fresh "
+        "RETURN count(*) AS seen, max(id) AS last, "
+        "collect(CASE WHEN fresh THEN id END)[..$page] AS ids"
     )
     async with driver.session(database=database) as session:
-        result = await session.run(query, page=page_size)
-        return [record["id"] async for record in result if record["id"] is not None]
+        result = await session.run(query, after=after, slice=_UNSTAMPED_SLICE, page=page_size)
+        record = await result.single()
+    ids = sorted(record["ids"])
+    if len(ids) >= page_size:
+        return ids, ids[-1]
+    return ids, record["last"] if record["seen"] >= _UNSTAMPED_SLICE else ""
 
 
 async def _measure_lag(driver: AsyncDriver, database: str, label: str) -> float:
@@ -363,6 +382,35 @@ async def _sweep_one(
     return outcome
 
 
+async def _look_for_unstamped(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    driver: AsyncDriver, database: str, label: str, key: str, page_size: int,
+    look: _UnstampedLook, every_s: float,
+) -> list[str]:
+    """One look for never-swept entities, if it is due.
+
+    A look that fails is logged and left for next time: these are the few
+    entities the rotation cannot see, and the rotation must go on without
+    them. From 2026-12-12 03:11 a look that always ran into the transaction
+    timeout was retried forever, and prod swept no company at all."""
+    if time.monotonic() < look.due:
+        return []
+    try:
+        ids, look.after = await _page_unstamped(
+            driver, database, label, key, page_size, look.after)
+    except _STORE_FAILURES:
+        raise
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning(
+            "sweeper[{label}]: the look for never-swept entities failed ({err}); "
+            "going on with the rotation", label=label, err=repr(exc),
+        )
+        ids = []
+    # A full page: there may be more right behind it.
+    if len(ids) < page_size:
+        look.due = time.monotonic() + every_s
+    return ids
+
+
 async def _next_page(  # pylint: disable=too-many-arguments
     driver: AsyncDriver,
     database: str,
@@ -370,30 +418,26 @@ async def _next_page(  # pylint: disable=too-many-arguments
     key: str,
     page_size: int,
     *,
-    unstamped_due: float,
+    look: _UnstampedLook,
     unstamped_scan_s: float,
-) -> tuple[list[str], float]:
-    """The next page to sweep, and when to look for never-swept entities
-    again.
+) -> list[str]:
+    """The next page to sweep.
 
-    Never-swept entities go first, as they always did. Looking for them
-    is the one full scan left, so it runs when due rather than per page:
-    at once on start, again whenever the last look filled a whole page
-    (there may be more), otherwise every ``unstamped_scan_s``. Also sets
-    the rotation-lag gauge for the page it returns."""
-    ids: list[str] = []
-    if time.monotonic() >= unstamped_due:
-        ids = await _page_unstamped(driver, database, label, key, page_size)
-        if len(ids) < page_size:
-            unstamped_due = time.monotonic() + unstamped_scan_s
+    Never-swept entities go first. No index finds them, so they are looked
+    for a slice of the label at a time, when due rather than per page: at
+    once on start, again whenever the last look filled a whole page,
+    otherwise every ``unstamped_scan_s``. Also sets the rotation-lag gauge
+    for the page it returns."""
+    ids = await _look_for_unstamped(
+        driver, database, label, key, page_size, look, unstamped_scan_s)
     if ids:
         # Something has never been swept, so the rotation is as far behind
         # as it can be: now - 1970, what the gauge read when the query
         # coalesced nulls to 1970.
         ROTATION_LAG.labels(label=label).set(time.time())
-        return ids, unstamped_due
+        return ids
     ROTATION_LAG.labels(label=label).set(await _measure_lag(driver, database, label))
-    return await _page_stalest(driver, database, label, key, page_size), unstamped_due
+    return await _page_stalest(driver, database, label, key, page_size)
 
 
 async def sweep_label(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
@@ -427,12 +471,12 @@ async def sweep_label(  # pylint: disable=too-many-arguments,too-many-positional
         "concurrency={concurrency})",
         label=label, key=key, page=page_size, rate=rate, concurrency=concurrency,
     )
-    unstamped_due = 0.0
+    look = _UnstampedLook()
     while not stop_event.is_set():
         try:
-            ids, unstamped_due = await _next_page(
+            ids = await _next_page(
                 driver, database, label, key, page_size,
-                unstamped_due=unstamped_due, unstamped_scan_s=unstamped_scan_s,
+                look=look, unstamped_scan_s=unstamped_scan_s,
             )
         # A transient Neo4j hiccup on the page/lag queries must not kill
         # the task — back off and retry the page.
