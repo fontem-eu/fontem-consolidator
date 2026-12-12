@@ -27,7 +27,7 @@ from src.consolidator.ml.text import fold
 _DIGITS = re.compile(r"\D")
 # The lots a (folded) title names: "lot n 7", "lots 3 et 4", "lote 2".
 _LOT = re.compile(r"\blot(?:e|es|s)?\s+(?:n\s+|no\s+)?0*(\d{1,3})\b")
-_LOT_TAIL = re.compile(r"\s*\blot(?:e|es|s)?\b.*$")
+_LOT_TAIL = re.compile(r"\blot(?:e|es|s)?\b.*$")
 _YEAR = re.compile(r"\b(20[0-3]\d)\b")
 # A reference number in a title: "5010033938", "CP 12/2023", "P.026/2024".
 _REFERENCE = re.compile(r"\d+(?:[./-]\d+)*")
@@ -160,7 +160,7 @@ class Title:
     def root(self) -> str:
         """The procurement's own title: what comes before "lot ...", when
         that says something."""
-        root = _LOT_TAIL.sub("", self.folded)
+        root = _LOT_TAIL.sub("", self.folded).rstrip()
         return root if len(root) >= 12 else self.folded
 
     @cached_property
