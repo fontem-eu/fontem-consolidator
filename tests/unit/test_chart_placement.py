@@ -28,7 +28,8 @@ def _pod_specs(tmp_path) -> dict[str, dict]:
     values = tmp_path / "values.yaml"
     values.write_text(yaml.safe_dump({
         "nodeSelector": _NODE_SELECTOR, "tolerations": _TOLERATIONS,
-        "cover": {"enabled": True}, "sweeperReplicas": 1, "triggerReplicas": 1,
+        "cover": {"enabled": True}, "coverDecpFr": {"enabled": True},
+        "sweeperReplicas": 1, "triggerReplicas": 1,
     }))
     out = subprocess.run(
         ["helm", "template", "t", "deployment", "-f", str(values)],
@@ -47,7 +48,19 @@ def _pod_specs(tmp_path) -> dict[str, dict]:
 
 def test_every_pod_takes_the_nodeselector_and_tolerations(tmp_path):
     specs = _pod_specs(tmp_path)
-    assert "consolidator-cover" in specs and len(specs) >= 4, sorted(specs)
+    assert {"consolidator-cover", "consolidator-cover-decp-fr"} <= set(specs), sorted(specs)
+    assert len(specs) >= 5, sorted(specs)
     for name, spec in specs.items():
         assert spec.get("nodeSelector") == _NODE_SELECTOR, name
         assert spec.get("tolerations") == _TOLERATIONS, name
+
+
+def test_only_the_french_job_names_its_register(tmp_path):
+    """The chart renders from main in every environment, so prod gets a new
+    template before it gets a new image. BASE's job therefore keeps the
+    command every image understands, and base-pt is the command's default."""
+    specs = _pod_specs(tmp_path)
+    command = {name: spec["containers"][0]["command"] for name, spec in specs.items()
+               if name.startswith("consolidator-cover")}
+    assert command["consolidator-cover"] == ["python", "-m", "src.consolidator.cover"]
+    assert command["consolidator-cover-decp-fr"][-2:] == ["--register", "decp-fr"]

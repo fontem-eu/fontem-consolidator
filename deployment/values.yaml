@@ -24,3 +24,9 @@ cover:
   suspended: false
   write: false
   schedule: "30 6 * * 1"
+# The same for France's DECP, after fontem-api's etl-decp-fr.
+coverDecpFr:
+  enabled: false
+  suspended: false
+  write: false
+  schedule: "30 7 * * 1"

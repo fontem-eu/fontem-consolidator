@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import functools
 import math
 from dataclasses import dataclass, field
 
@@ -28,9 +29,6 @@ VALUE_BAND = 0.35                       # |log value ratio| that counts as "near
 NAME_MATCH = 85.0                       # rapidfuzz token-set ratio, folded names
 MAX_CANDIDATES = 12
 MAX_TITLES = 20                         # titles of one BASE procedure compared (lots repeat)
-
-_DIRECT = ("ajuste direto", "consulta previa", "consulta prévia")
-_CALL_OFF = "ao abrigo de acordo"
 
 FEATURES = (
     # value
@@ -51,6 +49,20 @@ FEATURES = (
     "n_cands_base", "value_rank_base", "buyer_ted_count",
 )
 
+#: What a model trained after Portugal's reads besides: the title's parts
+#: (one lot or another, one year or another, word for word or not), and
+#: whether another procedure on either side fits it better. ``FEATURES`` is
+#: the first model's and does not grow; each model names its own.
+FEATURES_V2 = FEATURES + (
+    "t_exact", "t_root_exact", "t_lot_same", "t_lot_conflict", "t_year_conflict",
+    "w_missing", "title_gap_ted", "title_gap_base", "title_rank_base", "date_gap_twin", "v_vat",
+)
+#: One side with VAT, the other without: France's 20, 10 and 5.5%, Portugal's
+#: 23, 13 and 6%. Two amounts this far apart to one part in a thousand are it.
+_VAT_LOGS = tuple(math.log(1 + rate) for rate in (0.20, 0.10, 0.055, 0.23, 0.13, 0.06))
+#: Titles this much alike (char-3 Jaccard) name one thing as well as each other.
+_TITLE_TIE = 0.05
+
 
 @dataclass
 class Pair:
@@ -59,8 +71,9 @@ class Pair:
     hint: float
     x: dict[str, float] = field(default_factory=dict)
 
-    def vector(self) -> list[float]:
-        return [self.x.get(f, NAN) for f in FEATURES]
+    def vector(self, names: tuple[str, ...] = FEATURES) -> list[float]:
+        """The features ``names``, in order."""
+        return [self.x.get(f, NAN) for f in names]
 
 
 def _log_ratio(a: float | None, b: float | None) -> float:
@@ -75,10 +88,17 @@ def _days(a: dt.date | None, b: dt.date | None) -> float:
     return float((a - b).days) if a and b else NAN
 
 
+@functools.lru_cache(maxsize=1 << 18)
+def _alike(a: str, b: str) -> float:
+    """A buyer's suppliers meet again in pair after pair: 2,000 TED
+    procedures against 17,000 of the register's, for the City of Paris."""
+    return fuzz.token_set_ratio(a, b)
+
+
 def _name(a: Party, b: Party) -> float:
     if not a.folded or not b.folded:
         return 0.0
-    return fuzz.token_set_ratio(a.folded, b.folded)
+    return _alike(a.folded, b.folded)
 
 
 def _jaccard(a: frozenset, b: frozenset) -> float:
@@ -172,6 +192,7 @@ def pair_features(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
     x.update(_dates(ted, base))
     x.update(_winners(ted, base))
     x.update(_text(ted, base))
+    x.update(_title_parts(ted, base))
     x.update(_classification(ted, base))
     return x
 
@@ -197,8 +218,18 @@ def _value(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
         "v_payable": _abs(_log_ratio(base.value, ted.payable)),
         "v_effective": _abs(_log_ratio(base.effective, tv)),
         "v_exact": exact,
+        "v_vat": _vat_apart(base, tv),
         "log_value": _magnitude(tv or base.value),
     }
+
+
+def _vat_apart(base: BaseProcedure, ted_value: float | None) -> float:
+    """1 when the TED value is the total, or one lot, with or without VAT."""
+    ratios = [abs(_log_ratio(v, ted_value))
+              for v in (base.value, *(c.value for c in base.contracts)) if v and ted_value]
+    if not ratios:
+        return NAN
+    return float(any(abs(r - vat) < 0.001 for r in ratios for vat in _VAT_LOGS))
 
 
 def _magnitude(value: float | None) -> float:
@@ -262,8 +293,29 @@ def _text(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
     }
 
 
+def _title_parts(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
+    """Word for word, and which lot and year each side's titles name."""
+    titles = _titles(base)
+    if not ted.titles or not titles:
+        return {"w_missing": float(not base.winners)}
+    ours, theirs = {t.folded for t in ted.titles}, {t.folded for t in titles}
+    roots = {t.root for t in ted.titles} & {t.root for t in titles}
+
+    def named(part: str) -> tuple[frozenset, frozenset]:
+        return (frozenset().union(*(getattr(t, part) for t in ted.titles)),
+                frozenset().union(*(getattr(t, part) for t in titles)))
+
+    lots, years = named("lots"), named("years")
+    return {
+        "t_exact": float(bool(ours & theirs)), "t_root_exact": float(bool(roots)),
+        "t_lot_same": float(bool(lots[0] & lots[1])) if all(lots) else NAN,
+        "t_lot_conflict": float(not lots[0] & lots[1]) if all(lots) else NAN,
+        "t_year_conflict": float(not years[0] & years[1]) if all(years) else NAN,
+        "w_missing": float(not base.winners),
+    }
+
+
 def _classification(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
-    raw = base.raw_procedure.lower()
     proc_same = NAN
     if ted.procedure and base.procedure:
         proc_same = float(ted.procedure == base.procedure)
@@ -274,8 +326,8 @@ def _classification(ted: TedProcedure, base: BaseProcedure) -> dict[str, float]:
         "cpv_prefix": _max(_prefix(ted.cpv, c.cpv) for c in base.contracts),
         "nuts_prefix": _max(_prefix(ted.nuts, c.nuts) for c in base.contracts),
         "proc_same": proc_same,
-        "base_direct": float(any(d in raw for d in _DIRECT)),
-        "base_call_off": float(raw.startswith(_CALL_OFF)),
+        "base_direct": float(any(c.direct for c in base.contracts)),
+        "base_call_off": float(any(c.call_off for c in base.contracts)),
         "ted_framework": NAN if ted.framework is None else float(bool(ted.framework)),
         "base_framework": float(any(c.framework for c in base.contracts)),
         "tenders_gap": tenders_gap,
@@ -299,12 +351,41 @@ def _competition(pairs: list[Pair], teds: list[TedProcedure]) -> None:
     dated = sorted(t.date for t in teds if t.date)
     for group in by_ted.values():
         _rank_ted_side(group, dated)
+        _title_gaps(group, "title_gap_ted")
+        _twins(group)
     for group in by_base.values():
+        _title_gaps(group, "title_gap_base")
+        titles = sorted(-_nz(p.x["t_char3"]) for p in group)
+        for p in group:
+            p.x["title_rank_base"] = float(titles.index(-_nz(p.x["t_char3"])))
         values = sorted(_value_key(p) for p in group)
         for p in group:
             v = _value_key(p)
             p.x["n_cands_base"] = float(len(group))
             p.x["value_rank_base"] = float(values.index(v)) if v < 99 else NAN
+
+
+def _title_gaps(group: list[Pair], name: str) -> None:
+    """How much better this pair's titles agree than the best other pair's of
+    the same procedure; NaN when there is no other."""
+    alike = sorted((_nz(p.x["t_char3"]) for p in group), reverse=True)
+    for p in group:
+        own = _nz(p.x["t_char3"])
+        others = alike[1] if len(alike) > 1 and own == alike[0] else alike[0]
+        p.x[name] = own - others if len(group) > 1 else NAN
+
+
+def _twins(group: list[Pair]) -> None:
+    """A TED procedure's candidates under one title (a contract let again
+    every year): how many days nearer to the notice this one is than the
+    nearest other; negative when another is nearer, NaN without one."""
+    for p in group:
+        own = _abs(p.x["d_last"])
+        twins = [_abs(o.x["d_last"]) for o in group if o is not p
+                 and abs(_nz(o.x["t_char3"]) - _nz(p.x["t_char3"])) <= _TITLE_TIE
+                 and _nz(p.x["t_char3"]) > 0.5]
+        twins = [d for d in twins if not math.isnan(d)]
+        p.x["date_gap_twin"] = min(twins) - own if twins and not math.isnan(own) else NAN
 
 
 def _rank_ted_side(group: list[Pair], dated: list[dt.date]) -> None:

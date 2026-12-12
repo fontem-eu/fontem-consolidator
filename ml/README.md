@@ -620,3 +620,120 @@ python -m ml.train_cover src/consolidator/ml/models/contract_cover_v1.json \
     --pairs work/pairs.jsonl.gz --cases r1/cases.jsonl r2/cases.jsonl \
     --labels r1/labels_*.jsonl r2/labels_*.jsonl
 ```
+
+# contract-cover-fr — model card (v1, 2026-12-12)
+
+Which DECP (France) procedures are the same procurement as a TED procedure:
+contract-cover's counterpart for `source: 'decp-fr'` (fontem-api
+`load_decp_fr`; gitops `docs/roadmap/decp-fr-ingest.md`). Same code
+(`src/consolidator/cover/`, one `Register` per source), its own model and rule.
+Job: `python -m src.consolidator.cover --register decp-fr [--write]`.
+
+## What is different in France
+
+- **No procedure id.** The loader groups the lots a buyer notified together
+  under one title, so the lots of one TED procedure can be several groups.
+  Several groups may claim one TED procedure (`Register.splits`): they are
+  asserted together when every two of them are lots of one award (notified
+  within 60 days, to different winners or under different titles), and go to
+  review otherwise.
+- **A buyer is a SIREN.** TED holds a third of the large ones under their
+  platform's own number; fontem-api's `decp_fr_buyers` joins 1,290 of them
+  (65,471 TED contracts) by the contracts published in both.
+- **The titles agree word for word** more often than not: the same platforms
+  publish both. The winner is in the TED notice by name only.
+
+## Features (60: contract-cover's 49 + 11)
+
+Word-for-word title and title root; the same lot number or another one; another
+year; the register names no winner; how much better this title fits than the
+next candidate's, on either side; how many days nearer than a twin under the
+same title (a contract let again every year); one value with VAT and one
+without. Measured and not kept: "another candidate already explains the whole
+notice" (no gain).
+
+## Data (`ml/releases/contract-cover-fr-v1.json`, MinIO `s3://ml-datasets/contract-cover-fr/v1/`)
+
+DECP: 1,594,365 contracts through the loader's own functions
+(`ml/build_cover_decp.py`). TED: 289,473 current contracts of French buyers since
+2018-06, fontem-prod read-only. Candidates: 1,530,204 pairs; 189,476 TED
+procedures have one.
+
+Labels (`ml/cover_labelling_brief_fr.md`): 700 cases and 44 hidden controls, 11
+labellers. Round 1 by stratum (ambiguous 45%, weak 25%, clear 15%, other 15%);
+round 2 where the round-1 model was uncertain, contested, confident or low.
+780 positive pairs, 25 cases unsure. Controls: 43 of 44 right. Three verdicts
+adjudicated after reading every disagreement the model was confident about: the
+labeller had named the record carrying the total and called its lots different.
+
+## Choosing the model and the bar (out of fold, folds by buyer)
+
+| model, on the 384 cases of round 1 | asserted | false (certain) |
+|---|---|---|
+| Portugal's, as shipped | 40.0% | 0 (0) |
+| Portugal's, thresholds from French labels | 61.1% | 0 (0) |
+| trained on France, 49 features | 73.4% | 9 (0) |
+| trained on France and Portugal, 49 features | 75.7% | 8 (0) |
+| **trained on France, 60 features** | **80.6%** | 7 (0) |
+
+On both rounds pooling Portugal's labels in made no difference beyond noise, so
+the shipped model is trained on France alone.
+
+**The bar is 0.90**, not the highest scoring negative. Round 2 was drawn to be
+hard; its top negatives are labelling slips as often as lookalikes, and one of
+them would have set the bar at 0.998. Round 2's strata weighted back to the
+whole population (a *likely* "different" counted as an error):
+
+| bar | pairs asserted | precision | recall | TED procedures covered |
+|---|---|---|---|---|
+| 0.80 | 174,156 | 96.5% | 88.6% | 134,361 |
+| **0.90** | **166,974** | **97.3%** | **85.7%** | **131,857** |
+| 0.95 | 161,310 | 97.2% | 82.7% | 129,227 |
+| 0.98 | 154,356 | 97.3% | 79.2% | 127,077 |
+| 0.99 | 142,099 | 98.2% | 73.6% | 121,393 |
+
+From 0.90 to 0.98 precision does not move: a higher bar only drops right
+answers. A missed pair counts a contract twice; a wrong one leaves a contract
+out of the totals.
+
+## Result over the whole register (offline, the shipped rule)
+
+175,658 DECP procedures (315,281 contracts) asserted against **131,190 TED
+procedures**: 69% of those with a candidate, 45% of all French TED contracts
+since mid-2018. 6,343 procedures proposed for review (2,816 TED procedures with
+nothing asserted).
+
+**Blind audit** of 200 random TED procedures asserted: 265 assertions, **1
+wrong, 7 that the record cannot settle**.
+
+## Known limits
+
+- What remains wrong is mostly the same firm, buyer and week for something
+  else, where the titles are only a lot's name ("LOT 7 TOITURE TERRASSE").
+- A notice for a framework against an order under it, when DECP does not mark
+  the order ("marché subséquent").
+- A contract two feeds publish under different dates or amounts can still be
+  two records (`decp_fr_identity`); both are then covered.
+- TED winners carry no company number in the graph, though French eForms
+  notices often publish their SIRET: the loader keeps VAT numbers only. With
+  it the winner feature would be a fact instead of a name match.
+
+## Retrain and release
+
+```sh
+cd ../fontem-api && .venv/bin/python ../fontem-consolidator/ml/build_cover_decp.py \
+    decp.parquet cover-decp-fr-v1.jsonl.gz
+NEO4J_URI=... python -m ml.dump_cover_ted ted_fr.jsonl FRA 2018-06      # read-only
+python -m ml.build_cover_pairs cover-decp-fr-v1.jsonl.gz ted_fr.jsonl work \
+    --register decp-fr --buyers ted_buyers_fr.json [--part 0/3 ...]
+python -m ml.cover_dossiers work ted_fr.jsonl r1 360 6 101 --register decp-fr   # -> labellers
+python -m ml.cover_select work/pairs.jsonl.gz r1_model.json picks.jsonl 340 202 --exclude r1/cases.jsonl
+python -m ml.cover_dossiers work ted_fr.jsonl r2 340 5 203 --register decp-fr \
+    --exclude r1/cases.jsonl --pick picks.jsonl
+python -m ml.train_cover src/consolidator/ml/models/contract_cover_fr_v1.json \
+    tests/unit/fixtures/contract_cover_fr_v1_golden.json report.json \
+    --pairs work/pairs.jsonl.gz --cases r1/cases.jsonl r2/cases.jsonl \
+    --labels r1/labels_*.jsonl r2/labels_*.jsonl r2/adjudicated.jsonl \
+    --register decp-fr --base work/base_by_buyer.tsv.gz \
+    --population contested=26951 confident=104698 low=43661 uncertain=14166 --threshold 0.9
+```

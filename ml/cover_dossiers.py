@@ -1,7 +1,7 @@
 """Side-by-side dossiers for hand labelling: one TED procedure, its best BASE candidates.
 
 usage: python -m ml.cover_dossiers <workdir> <ted.jsonl> <out dir> <n cases> <batches> <seed>
-           [--exclude cases.jsonl,...] [--pick picks.jsonl]
+           [--exclude cases.jsonl,...] [--pick picks.jsonl] [--register decp-fr]
 <workdir> is ml.build_cover_pairs'. Round 1 samples the strata below; a later
 round passes --pick (ml.cover_select: where the previous model is unsure).
 Strata (TED procedures with at least one candidate):
@@ -10,9 +10,11 @@ Strata (TED procedures with at least one candidate):
   weak       no candidate near the value (or no TED value)
   other      one candidate near the value, not exact
 Controls: "clear" cases shown without any NIF / VAT; truth = that candidate.
+France (--register decp-fr) shows six candidates and one from ranks 7-12: the
+lots of one TED procedure can be several candidates.
 """
 import collections, gzip, html, json, os, random, sys
-from src.consolidator.cover.features import FEATURES
+from src.consolidator.cover.features import FEATURES  # a prefix of every register's
 
 work, ted_path, out, n_cases, n_batches, seed = sys.argv[1:7]
 n_cases, n_batches, seed = int(n_cases), int(n_batches), int(seed)
@@ -25,6 +27,8 @@ F = {f: i for i, f in enumerate(FEATURES)}
 SHARE = {"ambiguous": 0.45, "weak": 0.25, "other": 0.15, "clear": 0.15}
 CONTROLS_PER_BATCH = 4
 LETTERS = "ABCDEFGH"
+REGISTER = sys.argv[sys.argv.index("--register") + 1] if "--register" in sys.argv else "base-pt"
+NAME, NUMBER, SHOWN = ("DECP", "SIREN", 6) if REGISTER == "decp-fr" else ("BASE", "NIF", 4)
 
 
 def near(x):
@@ -90,8 +94,8 @@ for key in list(picked) + controls:
         if (c["buyer"], c["proc"]) not in seen:
             seen.add((c["buyer"], c["proc"]))
             cands.append(c)
-    rest = cands[4:]
-    show = cands[:4] + ([rng.choice(rest)] if rest else [])
+    rest = cands[SHOWN:]
+    show = cands[:SHOWN] + ([rng.choice(rest)] if rest else [])
     rng.shuffle(show)
     shown[key] = show
 need = {(c["buyer"], c["proc"]) for v in shown.values() for c in v}
@@ -118,7 +122,7 @@ def ted_block(r, hide):
     first = awards[0] if awards else (notices[0][0] if notices else r.get("date"))
     others = ", ".join(f"{d} ({k})" for d, k in notices if d != first)
     titles = list(dict.fromkeys(t for t in [r.get("title")] + [n.get("title") for n in r.get("notices") or []] if t))
-    nif = "" if hide or not r.get("buyer_nif") else f" [NIF {r['buyer_nif']}]"
+    nif = "" if hide or not r.get("buyer_nif") else f" [{NUMBER} {r['buyer_nif']}]"
     lines = [f"TED  buyer: {html.unescape(r.get('buyer') or '?')}{nif}",
              f"     award notice {first}" + (f"; other notices: {others}" if others else ""),
              *[f"     title: {html.unescape(t)}" for t in titles[:3]],
@@ -134,14 +138,17 @@ def ted_block(r, hide):
 def base_block(letter, pid, rows, hide):
     rows = sorted(rows, key=lambda r: -(r.get("value_eur") or 0))
     if not rows:
-        return [f"  [{letter}] BASE procedure {pid} — (no contracts found)"]
+        return [f"  [{letter}] {NAME} procedure {pid} — (no contracts found)"]
     dates = sorted(d for d in (r.get("signed_date") or r.get("publication_date") for r in rows) if d)
     pubs = sorted(r["publication_date"] for r in rows if r.get("publication_date"))
     decs = sorted(r["decision_date"] for r in rows if r.get("decision_date"))
     total = sum(r.get("value_eur") or 0 for r in rows)
     base = max((r.get("base_price_eur") or 0 for r in rows), default=0) or None
     raw = next((r.get("procedure_type_raw") for r in rows if r.get("procedure_type_raw")), "?")
-    out = [f"  [{letter}] BASE procedure {pid} — {raw}; {len(rows)} contract{'s' if len(rows) > 1 else ''}",
+    kinds = sorted({r["contract_type"] for r in rows if r.get("contract_type")})
+    raw += "".join(f"; {k}" for k in kinds) if REGISTER == "decp-fr" else ""
+    raw += "; framework" if REGISTER == "decp-fr" and any(r.get("is_framework") for r in rows) else ""
+    out = [f"  [{letter}] {NAME} procedure {pid} — {raw}; {len(rows)} contract{'s' if len(rows) > 1 else ''}",
            f"     signed {dates[0] if dates else '?'}" + (f" … {dates[-1]}" if len(dates) > 1 and dates[-1] != dates[0] else "")
            + f"; on portal {pubs[0] if pubs else '?'}; award decision {decs[0] if decs else '?'}",
            f"     base price {eur(base)}; contracts total {eur(total)}"]
@@ -151,7 +158,8 @@ def base_block(letter, pid, rows, hide):
     for r in rows[:8]:
         win = "; ".join(f"{html.unescape(p['name'])}{vat(p.get('vat'), hide)}" for p in r["parties"]
                         if p["role"] == "winner") or "?"
-        out.append(f"     - {html.unescape(r.get('title') or '?')} — {eur(r.get('value_eur'))} — signed "
+        doubt = " (doubtful)" if r.get("value_low_confidence") else ""
+        out.append(f"     - {html.unescape(r.get('title') or '?')} — {eur(r.get('value_eur'))}{doubt} — signed "
                    f"{r.get('signed_date') or '?'} — CPV {r.get('cpv') or '?'} — winner: {win}")
     if len(rows) > 8:
         out.append(f"     … and {len(rows) - 8} more contracts (all {len(rows)} total {eur(total)})")

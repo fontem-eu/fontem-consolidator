@@ -4,7 +4,7 @@ import math
 
 from src.consolidator.cover.features import FEATURES, MAX_CANDIDATES, candidates
 from src.consolidator.cover.procedures import (BaseContract, BaseProcedure, Party, TedProcedure,
-                                               Title, pt_vat)
+                                               Title, supplier_number)
 
 BUYER = "509574513"
 WINNER = "PT500326517"
@@ -46,9 +46,9 @@ def _proc(pid, *contracts):
 
 
 def test_vat_forms_compare_equal():
-    assert pt_vat("PT 500 326 517") == pt_vat(None, "500326517", "PRT") == WINNER
-    assert pt_vat("esb12345678") == "ESB12345678"
-    assert pt_vat(None, "500326517", "ESP") is None and pt_vat() is None
+    assert supplier_number("PT 500 326 517") == supplier_number(None, "500326517", "PRT") == WINNER
+    assert supplier_number("esb12345678") == "ESB12345678"
+    assert supplier_number(None, "500326517", "ESP") is None and supplier_number() is None
 
 
 def test_a_natural_person_is_compared_by_name():

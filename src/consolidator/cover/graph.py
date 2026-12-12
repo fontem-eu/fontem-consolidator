@@ -1,25 +1,36 @@
-"""Reading one buyer's TED and BASE procedures from Neo4j, and its cover state.
+"""Reading one buyer's TED and register procedures from Neo4j, and its cover state.
 
-A buyer is a Portuguese NIF. Its TED contracts hang off every authority
-carrying that NIF (and the NIF-less authorities joined to one by a legacy
-:SAME_AS edge); its BASE contracts off the authority the loader matched or
-created for the NIF. ``TED_RETURN`` is the projection the offline dataset
-(ml/dump_cover_ted.py) reads too, so training and run time see the same
-fields.
+A buyer is a number: a NIF in Portugal, a SIREN in France.
+
+Portugal: its TED contracts hang off every authority carrying that NIF (and
+the NIF-less authorities joined to one by a legacy :SAME_AS edge); its BASE
+contracts off the authority the loader matched or created for the NIF.
+
+France: its DECP contracts are the ones whose key starts with the SIREN. TED
+holds a buyer under many numbers (each establishment's SIRET, or the number
+of the platform it publishes on), so its TED contracts are those of the
+authorities that hold one of the DECP contracts or a number of the SIREN,
+and of the authorities joined to either by :SAME_AS.
+
+``TED_RETURN`` is the projection the offline dataset (ml/dump_cover_ted.py)
+reads too, so training and run time see the same fields.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from neo4j import READ_ACCESS, AsyncDriver
+from neo4j import READ_ACCESS, AsyncDriver, Query
 
 from src.config import settings
 from src.consolidator.cover.procedures import BaseContract, BaseProcedure, TedProcedure
+from src.consolidator.cover.registers import BASE_PT, Register
 
-SOURCE = "base-pt"
+# The reads run over a whole buyer or a whole register: prod's 90 s cap on a
+# transaction is for interactive queries.
+_TIMEOUT_S = 600
 
-# Both queries traverse :SAME_AS and never write it: they run in READ_ACCESS
+# The TED queries traverse :SAME_AS and never write it: they run in READ_ACCESS
 # sessions only (tests/unit/test_cover_graph.py), and the edge is named so
 # the no-SAME_AS-writes guard (test_merge_no_self_loops) keeps its meaning.
 TED_RETURN = """
@@ -46,17 +57,31 @@ RETURN k.contract_key AS key, k.ted_publication_number AS pub, k.title AS title,
 """
 
 _TED_BY_NIF = """
-MATCH (b:Authority) WHERE b.national_id = $nif AND b.country = 'PRT'
+MATCH (b:Authority) WHERE b.national_id = $number AND b.country = 'PRT'
 OPTIONAL MATCH (b)-[link:SAME_AS]-(n:Authority) WHERE n.national_id IS NULL
 WITH collect(DISTINCT b) + collect(DISTINCT n) AS buyers
 UNWIND buyers AS a
 MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.is_current = true AND k.source IS NULL
 """ + TED_RETURN
 
+_TED_BY_SIREN = """
+CALL () {
+  MATCH (k:Contract) WHERE k.contract_key STARTS WITH $prefix
+  MATCH (a:Authority)-[:AWARDED]->(k) RETURN a
+  UNION
+  MATCH (a:Authority) WHERE a.national_id STARTS WITH $number AND a.country = 'FRA' RETURN a
+}
+WITH collect(DISTINCT a) AS own
+UNWIND own AS o
+OPTIONAL MATCH (o)-[link:SAME_AS*1..2]-(n:Authority) WHERE n.country = 'FRA'
+WITH own, collect(DISTINCT n) AS joined
+UNWIND own + [n IN joined WHERE NOT n IN own] AS a
+MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.is_current = true AND k.source IS NULL
+  AND k.publication_date >= '2018-01'
+""" + TED_RETURN
+
 _PARTY = ".name, .vat, .registered_as, .country, .entity_kind"
-_BASE_BY_NIF = f"""
-MATCH (a:Authority) WHERE a.national_id = $nif AND a.country = 'PRT'
-MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.source = $source
+_CONTRACT_DETAIL = f"""
 OPTIONAL MATCH (k)-[:AWARDED_TO]->(w:Company)
 WITH k, collect(DISTINCT w {{{_PARTY}}}) AS winners
 OPTIONAL MATCH (d:Company)-[:BID_ON]->(k)
@@ -68,12 +93,36 @@ RETURN k {{.*}} AS k, winners, bidders, covered_by,
        collect(CASE WHEN u IS NULL THEN NULL
                ELSE {{ted: u.contract_key, status: coalesce(c.status, 'pending')}} END) AS proposed
 """
+_BASE_BY_NIF = """
+MATCH (a:Authority) WHERE a.national_id = $number AND a.country = 'PRT'
+MATCH (a)-[:AWARDED]->(k:Contract) WHERE k.source = $source
+""" + _CONTRACT_DETAIL
+_DECP_BY_SIREN = """
+MATCH (k:Contract) WHERE k.contract_key STARTS WITH $prefix
+""" + _CONTRACT_DETAIL
 
-_BUYERS = f"""
+_BUYERS_BY_NIF = """
 MATCH (a:Authority)-[:AWARDED]->(k:Contract)
-WHERE a.country = 'PRT' AND a.national_id IS NOT NULL AND k.source = '{SOURCE}'
-RETURN DISTINCT a.national_id AS nif ORDER BY nif
+WHERE a.country = 'PRT' AND a.national_id IS NOT NULL AND k.source = $source
+RETURN DISTINCT a.national_id AS number ORDER BY number
 """
+# A DECP id starts with its buyer's SIRET.
+_BUYERS_BY_SIREN = """
+MATCH (k:Contract) WHERE k.contract_key STARTS WITH $source + ':'
+RETURN DISTINCT left(k.source_id, 9) AS number ORDER BY number
+"""
+
+
+@dataclass(frozen=True)
+class _Reads:
+    """One register's queries: its buyers, a buyer's TED and register contracts."""
+    buyers: str
+    ted: str
+    register: str
+
+
+_READS = {"base-pt": _Reads(_BUYERS_BY_NIF, _TED_BY_NIF, _BASE_BY_NIF),
+          "decp-fr": _Reads(_BUYERS_BY_SIREN, _TED_BY_SIREN, _DECP_BY_SIREN)}
 
 
 @dataclass
@@ -86,38 +135,45 @@ class CoverState:
 
 @dataclass
 class Buyer:
-    nif: str
+    number: str
     teds: list[TedProcedure]
     bases: list[BaseProcedure]
     state: CoverState
 
 
-async def buyers(driver: AsyncDriver) -> list[str]:
-    """Every NIF with a BASE contract (one query per run, read-only)."""
+async def _rows(driver: AsyncDriver, query: str, **params) -> list[dict]:
     async with driver.session(database=settings.neo4j_database,
                               default_access_mode=READ_ACCESS) as session:
-        result = await session.run(_BUYERS)
-        return [r["nif"] async for r in result]
+        result = await session.run(Query(query, timeout=_TIMEOUT_S), **params)
+        return [dict(r) async for r in result]
 
 
-async def read_buyer(driver: AsyncDriver, nif: str) -> Buyer:
-    async with driver.session(database=settings.neo4j_database,
-                              default_access_mode=READ_ACCESS) as session:
-        ted_rows = [dict(r) async for r in await session.run(_TED_BY_NIF, nif=nif)]
-        base_rows = [dict(r) async for r in await session.run(_BASE_BY_NIF, nif=nif, source=SOURCE)]
+async def buyers(driver: AsyncDriver, register: Register = BASE_PT) -> list[str]:
+    """Every buyer with a contract in the register (one read-only query per run)."""
+    rows = await _rows(driver, _READS[register.source].buyers, source=register.source)
+    return [r["number"] for r in rows if register.number(r["number"])]
+
+
+async def read_buyer(driver: AsyncDriver, number: str, register: Register = BASE_PT) -> Buyer:
+    """One buyer's procedures on both sides, and what is settled between them."""
+    reads = _READS[register.source]
+    params = {"number": number, "source": register.source,
+              "prefix": f"{register.source}:{number}"}
+    ted_rows = await _rows(driver, reads.ted, **params)
+    base_rows = await _rows(driver, reads.register, **params)
     seen: dict[str, TedProcedure] = {}
     for row in ted_rows:
-        seen.setdefault(str(row["key"]), TedProcedure.of(row))
+        seen.setdefault(str(row["key"]), TedProcedure.of(row, register.number))
     procs: dict[str, BaseProcedure] = {}
     state = CoverState()
     for row in base_rows:
         props = dict(row["k"])
         contract = BaseContract.of({**props, "winners": row["winners"], "bidders": row["bidders"]})
         pid = props.get("source_procedure_id") or contract.key
-        procs.setdefault(pid, BaseProcedure(pid, nif)).contracts.append(contract)
+        procs.setdefault(pid, BaseProcedure(pid, number)).contracts.append(contract)
         if row["covered_by"]:
             state.covered_by[contract.key] = set(row["covered_by"])
         for p in row["proposed"]:
             if p:
                 state.proposed[(contract.key, p["ted"])] = p["status"]
-    return Buyer(nif, list(seen.values()), list(procs.values()), state)
+    return Buyer(number, list(seen.values()), list(procs.values()), state)
