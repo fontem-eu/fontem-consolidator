@@ -16,6 +16,13 @@ of decreasing confidence:
 Every tier carries the same country guard rules: country must agree
 once normalised, no NULL-bypass.
 
+Several records in tiers 1-3 are one match when :SAME_AS joins them all:
+they are one entity, held once per source that names it. The answer is
+then the best identified of them. Until 2026-12 such twins read as
+"ambiguous", and the TED loader answered that by minting another record:
+the better a company was covered, the more often it was duplicated.
+Records that nothing joins stay ambiguous.
+
 Callers receive `ResolveResult.match` (one row, ready to act on) OR
 `ResolveResult.candidates` (a review list) OR `hint == "no_match"`.
 The same plumbing the consolidator uses to record decisions
@@ -127,6 +134,10 @@ class ResolveMatch:
     lei: str | None
     tier: ResolveTier
     confidence: float
+    # How many records the match stands for: more than one when an identity
+    # class holds the entity several times. A caller that publishes a match
+    # without review (EU sanctions) takes single records only.
+    records: int = 1
 
 
 @dataclass
@@ -146,16 +157,22 @@ class ResolveResult:
 # Cypher
 # ─────────────────────────────────────────────────────────────────────
 
+# How many holders a tier reads. The largest group seen under one name and
+# country in prod is 82 (2026-12-12). Past the probe nothing shows that the
+# holders are one entity, and the tier stays ambiguous.
+HOLDER_PROBE = 200
+_PROBE = " LIMIT $probe"
+
 _BY_LEI = (
     "MATCH (c:Company {lei: $lei}) "
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
-    "       c.lei AS lei LIMIT 2"
+    "       c.lei AS lei" + _PROBE
 )
 
 # The VAT and registered_as tiers are shared with the fiscal-number
 # lookup (src.consolidator.fiscal_id), which asks the same questions
-# but wants every holder rather than the resolver's ambiguity probe: the
-# MATCH/RETURN is one string per tier and only the LIMIT differs.
+# but with a limit of its own: the MATCH/RETURN is one string per tier and
+# only the LIMIT differs.
 # Suffix shared by the fiscal-id lookups; Sonar S1192 wants it named once.
 _LIMIT_SUFFIX = " LIMIT $limit"
 
@@ -164,12 +181,12 @@ _VAT_TIER = (
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
     "       c.lei AS lei"
 )
-_BY_VAT = _VAT_TIER + " LIMIT 2"
+_BY_VAT = _VAT_TIER + _PROBE
 
 _BY_CIK = (
     "MATCH (c:Company {cik: $cik}) "
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
-    "       c.lei AS lei LIMIT 2"
+    "       c.lei AS lei" + _PROBE
 )
 
 # National business-register ID (GLEIF RegistrationAuthorityEntityID),
@@ -181,7 +198,7 @@ _REGISTERED_AS_TIER = (
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
     "       c.lei AS lei"
 )
-_BY_REGISTERED_AS = _REGISTERED_AS_TIER + " LIMIT 2"
+_BY_REGISTERED_AS = _REGISTERED_AS_TIER + _PROBE
 
 # Authority's national id: the eForms buyer legal id (TED
 # nationalRegistrationNumber), stored as published -- prefixed VAT or
@@ -197,8 +214,7 @@ _AUTHORITY_NATIONAL_ID_TIER = (
 )
 
 # Tier 3: cleaned-name + country agreement. apoc.text.clean
-# lowercases and strips punctuation/whitespace; `LIMIT 2` lets us
-# detect ambiguity. We compare against the materialised
+# lowercases and strips punctuation/whitespace. We compare against the materialised
 # ``name_clean`` property (sink-written) so the index on
 # ``name_clean`` answers in O(log N) instead of forcing a full scan.
 _BY_NAME_COUNTRY_COMPANY = (
@@ -206,7 +222,7 @@ _BY_NAME_COUNTRY_COMPANY = (
     "WHERE c.name_clean = apoc.text.clean($name) "
     "  AND coalesce(c.country, '') = $country "
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
-    "       c.lei AS lei LIMIT 2"
+    "       c.lei AS lei" + _PROBE
 )
 
 _BY_NAME_COUNTRY_AUTHORITY = (
@@ -214,8 +230,36 @@ _BY_NAME_COUNTRY_AUTHORITY = (
     "WHERE a.name_clean = apoc.text.clean($name) "
     "  AND coalesce(a.country, '') = $country "
     "RETURN a.authority_id AS gmr_id, a.name AS name, "
-    "       a.country AS country, NULL AS lei LIMIT 2"
+    "       a.country AS country, NULL AS lei" + _PROBE
 )
+
+
+def _class_members(label: str, key: str) -> str:
+    """Which of the records ``$ids`` share an identity class with the first,
+    best identified first.
+
+    :SAME_AS is asserted identity and transitive (a proposal is a
+    :SAME_AS_CANDIDATE), so the class is everything reachable over it,
+    within the label. subgraphNodes visits a node once: a dense class costs
+    its size, not its paths. One larger than ``$max_class`` comes back
+    short, which reads as "not one entity"."""
+    return (
+        f"MATCH (first:{label} {{{key}: $ids[0]}}) "
+        "CALL apoc.path.subgraphNodes(first, {relationshipFilter: 'SAME_AS', "
+        f"     labelFilter: '+{label}', limit: $max_class}}) YIELD node "
+        f"WITH node WHERE node.{key} IN $ids "
+        f"RETURN node.{key} AS gmr_id "
+        "ORDER BY node.lei IS NULL, node.registered_as IS NULL, node.vat IS NULL, "
+        f"        node.cik IS NULL, node.national_id IS NULL, node.{key}"
+    )
+
+
+_CLASS_MEMBERS = {
+    "Company": _class_members("Company", "gmr_id"),
+    "Authority": _class_members("Authority", "authority_id"),
+}
+# The largest class seen in prod has 449 members.
+MAX_CLASS = 2000
 
 # Tier 4: full-text candidates. Same hardened guards we put in the
 # ETL stopgaps — score floor 4.0, country agreement enforced. We
@@ -272,9 +316,9 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
     """Find the entity that matches the given attributes.
 
     Resolution proceeds tier-by-tier; the FIRST tier with a single
-    confident match returns immediately. Multiple candidates at any
-    tier collapses the result to ambiguous (the caller decides whether
-    to review or to widen attributes). No tier ever writes to the
+    confident match returns immediately. Multiple candidates that are not
+    one identity class collapse the result to ambiguous (the caller decides
+    whether to review or to widen attributes). No tier ever writes to the
     graph — this is a read-only lookup.
     """
     iso_country = normalize_country(country)
@@ -284,8 +328,8 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
         if entity_type == "Company":
             canonical_lei = canon_lei(lei)
             if canonical_lei is not None:
-                rows = await _run_match(session, _BY_LEI, lei=canonical_lei)
-                hit = _resolve_rows(rows, "lei", 1.0)
+                hit = await _try_tier(session, entity_type, _BY_LEI, "lei", 1.0,
+                                      lei=canonical_lei)
                 if hit is not None:
                     hit.normalised_country = iso_country
                     return hit
@@ -294,15 +338,15 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
         if entity_type == "Company":
             canonical_vat = canon_vat(vat)
             if canonical_vat is not None:
-                rows = await _run_match(session, _BY_VAT, vat=canonical_vat)
-                hit = _resolve_rows(rows, "vat", 0.99)
+                hit = await _try_tier(session, entity_type, _BY_VAT, "vat", 0.99,
+                                      vat=canonical_vat)
                 if hit is not None:
                     hit.normalised_country = iso_country
                     return hit
             canonical_cik = canon_cik(cik)
             if canonical_cik is not None:
-                rows = await _run_match(session, _BY_CIK, cik=canonical_cik)
-                hit = _resolve_rows(rows, "cik", 0.99)
+                hit = await _try_tier(session, entity_type, _BY_CIK, "cik", 0.99,
+                                      cik=canonical_cik)
                 if hit is not None:
                     hit.normalised_country = iso_country
                     return hit
@@ -315,11 +359,10 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
             # below VAT/CIK for its jurisdiction-scoped namespace.
             canonical_reg = (registered_as or "").strip() or None
             if canonical_reg is not None and iso_country is not None:
-                rows = await _run_match(
-                    session, _BY_REGISTERED_AS,
+                hit = await _try_tier(
+                    session, entity_type, _BY_REGISTERED_AS, "registered_as", 0.98,
                     registered_as=canonical_reg, country=iso_country,
                 )
-                hit = _resolve_rows(rows, "registered_as", 0.98)
                 if hit is not None:
                     hit.normalised_country = iso_country
                     return hit
@@ -333,8 +376,8 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
             _BY_NAME_COUNTRY_COMPANY if entity_type == "Company"
             else _BY_NAME_COUNTRY_AUTHORITY
         )
-        rows = await _run_match(session, query_t3, name=name, country=iso_country)
-        hit = _resolve_rows(rows, "name_country", 0.95)
+        hit = await _try_tier(session, entity_type, query_t3, "name_country", 0.95,
+                              name=name, country=iso_country)
         if hit is not None:
             hit.normalised_country = iso_country
             return hit
@@ -375,6 +418,29 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
 async def _run_match(session, query: str, **params):
     result = await session.run(query, **params)
     return [dict(record) async for record in result]
+
+
+async def _try_tier(  # pylint: disable=too-many-arguments
+    session, entity_type: str, query: str, tier: ResolveTier, confidence: float,
+    **params,
+) -> ResolveResult | None:
+    """One tier's answer. Several holders are one match when a single
+    identity class contains them all."""
+    rows = await _run_match(session, query, probe=HOLDER_PROBE + 1, **params)
+    hit = _resolve_rows(rows, tier, confidence)
+    if hit is None or hit.match is not None:
+        return hit
+    if len(rows) <= HOLDER_PROBE:
+        ids = [c.gmr_id for c in hit.candidates]
+        members = await _run_match(
+            session, _CLASS_MEMBERS[entity_type], ids=ids, max_class=MAX_CLASS)
+        if len(members) == len(ids):
+            match = next(c for c in hit.candidates if c.gmr_id == members[0]["gmr_id"])
+            match.records = len(ids)
+            return ResolveResult(hint="matched", match=match)
+    # Two show the ambiguity; callers never got more.
+    hit.candidates = hit.candidates[:2]
+    return hit
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -427,8 +493,7 @@ def _resolve_rows(
 
     Zero rows → None (continue to next tier).
     One row  → matched.
-    >1 rows  → ambiguous (collision on supposedly-unique key — usually a
-                          GLEIF / VIES data-quality issue, must be reviewed).
+    >1 rows  → ambiguous, unless :SAME_AS joins them (see _try_tier).
     """
     if not rows:
         return None

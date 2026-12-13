@@ -323,3 +323,58 @@ def test_resolve_result_default_candidates_is_empty_list():
                      tier="lei", confidence=1.0)
     )
     assert not b.candidates, "candidates must not be shared between instances"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Several records of one entity (:SAME_AS) are one match.
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _twins(members, holders=("gleif", "register", "mint")):
+    return _mk_session({
+        "subgraphNodes": [{"gmr_id": m} for m in members],
+        "c.name_clean": [_row(gmr_id=h, name="EDEIS CONCESSIONS") for h in holders],
+    })
+
+
+async def _edeis(session):
+    return await resolver.resolve(
+        _mk_driver(session), "neo4j", entity_type="Company",
+        name="EDEIS CONCESSIONS", country="FRA",
+    )
+
+
+@pytest.mark.asyncio
+async def test_records_of_one_entity_are_one_match():
+    """EDEIS, 2026-12-12: a GLEIF record, a register record and a TED mint,
+    all joined by :SAME_AS. "Ambiguous" made the TED loader mint another."""
+    result = await _edeis(_twins(["gleif", "register", "mint"]))
+    assert result.hint == "matched"
+    assert (result.match.gmr_id, result.match.records) == ("gleif", 3)
+    assert (result.match.tier, result.match.confidence) == ("name_country", 0.95)
+    assert result.normalised_country == "FRA"
+
+
+@pytest.mark.asyncio
+async def test_a_record_outside_the_class_keeps_it_ambiguous():
+    """One holder nothing joins to the rest may be another firm."""
+    result = await _edeis(_twins(["gleif", "register"]))
+    assert (result.hint, result.match) == ("ambiguous", None)
+    assert len(result.candidates) == 2  # callers never got more
+
+
+@pytest.mark.asyncio
+async def test_more_holders_than_the_probe_reads_stay_ambiguous(monkeypatch):
+    """Unread holders may lie outside the class, so it is not asked for."""
+    monkeypatch.setattr(resolver, "HOLDER_PROBE", 2)
+    session = _twins(["gleif", "register", "mint"])
+    assert (await _edeis(session)).hint == "ambiguous"
+    assert not any("subgraphNodes" in c.args[0] for c in session.run.call_args_list)
+
+
+@pytest.mark.asyncio
+async def test_a_single_record_costs_no_class_lookup():
+    session = _twins([], holders=("only",))
+    result = await _edeis(session)
+    assert (result.match.gmr_id, result.match.records) == ("only", 1)
+    assert session.run.call_count == 1

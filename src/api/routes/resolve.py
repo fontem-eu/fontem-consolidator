@@ -43,6 +43,9 @@ class ResolveMatchOut(BaseModel):
         "lei", "vat", "cik", "registered_as", "name_country", "fuzzy",
     ]
     confidence: float
+    # Records the match stands for; >1 when one entity is held several times
+    # under :SAME_AS.
+    records: int = 1
 
 
 class ResolveResponse(BaseModel):
