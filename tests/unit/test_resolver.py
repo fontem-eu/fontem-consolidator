@@ -425,3 +425,14 @@ async def test_a_namesake_with_another_number_is_passed_over(asked, hint):
     assert result.hint == hint
     assert (result.match.tier if result.match else None) == (
         "name_country" if hint == "matched" else None)
+
+
+@pytest.mark.parametrize("tier,numbers,identified", [
+    ("name_country", {"lei": None, "vat": None, "cik": None, "registered_as": None}, False),
+    ("name_country", {"lei": None, "vat": "FR32831133772"}, True),
+    ("name_country", {"lei": None, "registered_as": "788678720"}, True),
+    ("vat", {"lei": None}, True),                    # found by it
+])
+def test_a_match_says_whether_the_record_has_an_official_number(tier, numbers, identified):
+    result = _resolve_rows([{**_row(), **numbers}], tier, 0.95)
+    assert result.match.identified is identified

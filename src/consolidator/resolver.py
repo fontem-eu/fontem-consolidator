@@ -148,6 +148,10 @@ class ResolveMatch:
     # class holds the entity several times. A caller that publishes a match
     # without review (EU sanctions) takes single records only.
     records: int = 1
+    # The record has an official number (LEI, VAT, CIK, register). One
+    # without is a name that some notice gave: a loader that has no number
+    # either may add to it; to an identified one it would be a guess.
+    identified: bool = False
 
 
 @dataclass
@@ -172,6 +176,9 @@ class ResolveResult:
 # holders are one entity, and the tier stays ambiguous.
 HOLDER_PROBE = 200
 _PROBE = " LIMIT $probe"
+#: The tiers that find a record by an official number, and those numbers.
+_HARD_TIERS = frozenset({"lei", "vat", "cik", "registered_as"})
+_IDENTITY = ("lei", "vat", "cik", "registered_as")
 #: What a company found by name is checked against (_contradicts).
 _NUMBERS = ", c.vat AS vat, c.cik AS cik, c.registered_as AS registered_as"
 
@@ -527,6 +534,7 @@ def _resolve_rows(
         ResolveMatch(
             gmr_id=r["gmr_id"], name=r["name"], country=r.get("country"),
             lei=r.get("lei"), tier=tier, confidence=confidence,
+            identified=tier in _HARD_TIERS or any(r.get(k) for k in _IDENTITY),
         )
         for r in rows
     ]
