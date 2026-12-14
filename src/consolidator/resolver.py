@@ -134,7 +134,7 @@ ResolveHint = Literal["matched", "ambiguous", "no_match"]
 
 
 @dataclass
-class ResolveMatch:
+class ResolveMatch:  # pylint: disable=too-many-instance-attributes  # the wire form
     """A single entity matched by the resolver, tagged with the tier
     that produced it and a confidence score."""
 
