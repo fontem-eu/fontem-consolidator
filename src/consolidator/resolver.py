@@ -16,6 +16,14 @@ of decreasing confidence:
 Every tier carries the same country guard rules: country must agree
 once normalised, no NULL-bypass.
 
+Tiers 3 and 4 never return a record whose own official number says it is
+another company than the one asked for (conflict.find_conflict). And a name
+alone is not an identity: the same name in the same country was another
+company in 1 of 20 cases where the record had an LEI and both numbers could
+be compared (prod, 2026-12-14). A loader that writes onto what it finds
+should act on the first two tiers only, make its own record otherwise, and
+leave the linking to the rules, whose :SAME_AS can be taken back.
+
 Several records in tiers 1-3 are one match when :SAME_AS joins them all:
 they are one entity, held once per source that names it. The answer is
 then the best identified of them. Until 2026-12 such twins read as
@@ -37,6 +45,8 @@ from typing import Literal
 from neo4j import AsyncDriver
 
 from src.consolidator.identifiers import canon_cik, canon_lei, canon_vat
+from src.consolidator.rules.base import Candidate, Entity
+from src.consolidator.rules.conflict import find_conflict
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -162,6 +172,8 @@ class ResolveResult:
 # holders are one entity, and the tier stays ambiguous.
 HOLDER_PROBE = 200
 _PROBE = " LIMIT $probe"
+#: What a company found by name is checked against (_contradicts).
+_NUMBERS = ", c.vat AS vat, c.cik AS cik, c.registered_as AS registered_as"
 
 _BY_LEI = (
     "MATCH (c:Company {lei: $lei}) "
@@ -222,7 +234,7 @@ _BY_NAME_COUNTRY_COMPANY = (
     "WHERE c.name_clean = apoc.text.clean($name) "
     "  AND coalesce(c.country, '') = $country "
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
-    "       c.lei AS lei" + _PROBE
+    "       c.lei AS lei" + _NUMBERS + _PROBE
 )
 
 _BY_NAME_COUNTRY_AUTHORITY = (
@@ -269,7 +281,7 @@ _FUZZY_COMPANY = (
     "  YIELD node AS c, score "
     "WHERE score > 4.0 AND coalesce(c.country, '') = $country "
     "RETURN c.gmr_id AS gmr_id, c.name AS name, c.country AS country, "
-    "       c.lei AS lei, score "
+    "       c.lei AS lei, score" + _NUMBERS + " "
     "ORDER BY score DESC LIMIT 5"
 )
 
@@ -376,8 +388,10 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
             _BY_NAME_COUNTRY_COMPANY if entity_type == "Company"
             else _BY_NAME_COUNTRY_AUTHORITY
         )
+        asked = {"lei": lei, "vat": vat, "cik": cik, "registered_as": registered_as,
+                 "country": iso_country}
         hit = await _try_tier(session, entity_type, query_t3, "name_country", 0.95,
-                              name=name, country=iso_country)
+                              asked=asked, name=name, country=iso_country)
         if hit is not None:
             hit.normalised_country = iso_country
             return hit
@@ -393,7 +407,8 @@ async def resolve(  # pylint: disable=too-many-arguments,too-many-locals,too-man
             result = await session.run(
                 query_t4, clean_name=clean_name, country=iso_country,
             )
-            rows = [dict(record) async for record in result]
+            rows = [row for row in [dict(record) async for record in result]
+                    if not _contradicts(asked, row)]
         except Exception:  # pylint: disable=broad-exception-caught
             # Fulltext index may not exist in ephemeral test DBs.
             rows = []
@@ -420,13 +435,24 @@ async def _run_match(session, query: str, **params):
     return [dict(record) async for record in result]
 
 
+def _contradicts(asked: dict, row: dict) -> bool:
+    """The record's own official number says it is another company than the
+    one asked for: "Amarante Académie" with VAT FR32831133772 is not the
+    Amarante of register number 788678720."""
+    return find_conflict(Entity("Company", "", asked),
+                         Candidate(Entity("Company", "", row), {})) is not None
+
+
 async def _try_tier(  # pylint: disable=too-many-arguments
     session, entity_type: str, query: str, tier: ResolveTier, confidence: float,
-    **params,
+    *, asked: dict | None = None, **params,
 ) -> ResolveResult | None:
     """One tier's answer. Several holders are one match when a single
-    identity class contains them all."""
+    identity class contains them all. Given what was ``asked``, records
+    whose numbers contradict it are passed over."""
     rows = await _run_match(session, query, probe=HOLDER_PROBE + 1, **params)
+    if asked is not None:
+        rows = [row for row in rows if not _contradicts(asked, row)]
     hit = _resolve_rows(rows, tier, confidence)
     if hit is None or hit.match is not None:
         return hit
