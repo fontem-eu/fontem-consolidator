@@ -46,6 +46,8 @@ class ResolveMatchOut(BaseModel):
     # Records the match stands for; >1 when one entity is held several times
     # under :SAME_AS.
     records: int = 1
+    # The record has an official number; without one it is a name alone.
+    identified: bool = False
 
 
 class ResolveResponse(BaseModel):

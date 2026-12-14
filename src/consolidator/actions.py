@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 from neo4j import AsyncDriver
 
 from src.config import settings
-from src.consolidator import audit, eventlog
+from src.consolidator import audit, class_conflict, eventlog
 from src.consolidator.rules.base import Decision
 from src.consolidator.wikidata import links as wikidata_links
 
@@ -233,8 +233,42 @@ async def _execute_assert(
     if await _is_settled(driver, database, decision=decision):
         return "noop"
 
+    # The rule compared the two ends. Their classes become one: if those hold
+    # two companies' numbers, no likeness of the ends makes them one company.
+    if decision.entity_type == decision.target_label == "Company":
+        clash = await class_conflict.find(
+            driver, database, *_joined_with(decision, collect or []))
+        if clash:
+            return await _propose_clash(driver, database, decision, clash)
+
     await _emit_same_as_event(decision, collect)
     return "auto_assert"
+
+
+def _joined_with(decision: Decision, queued: list[dict]) -> list[str]:
+    """The pair, and what this run has already joined to either end: the
+    graph does not show those yet. A record with a name alone is as like one
+    "Renovation Services" as the other, and met both in one run."""
+    ids = {decision.source_id, decision.target_id}
+    for row in queued:
+        if ids & {row["source_id"], row["target_id"]}:
+            ids |= {row["source_id"], row["target_id"]}
+    return sorted(ids)
+
+
+async def _propose_clash(
+    driver: AsyncDriver, database: str, decision: Decision, clash: tuple[str, str, str],
+) -> str:
+    """An assertion two classes' numbers forbid, as a proposal that says so."""
+    prop, left, right = clash
+    flagged = Decision(
+        rule_name=decision.rule_name, action="flag", source_id=decision.source_id,
+        target_id=decision.target_id, confidence=decision.confidence,
+        entity_type=decision.entity_type, target_type=decision.target_type,
+        details={**decision.details, "conflict": True, "conflicting_property": prop,
+                 "left": left, "right": right})
+    change = await _propose_candidate(driver, database, decision=flagged, conflict=True)
+    return _proposal_outcome(change, conflict=True)
 
 
 async def _is_settled(driver: AsyncDriver, database: str, *, decision: Decision) -> bool:

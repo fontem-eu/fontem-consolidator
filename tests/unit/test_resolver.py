@@ -378,3 +378,61 @@ async def test_a_single_record_costs_no_class_lookup():
     result = await _edeis(session)
     assert (result.match.gmr_id, result.match.records) == ("only", 1)
     assert session.run.call_count == 1
+
+
+# ─────────────────────────────────────────────────────────────────────
+# A name match whose own number says it is another company
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _graph_holding(namesake):
+    """A driver that finds `namesake` by its name and nothing by a number."""
+    class _Records:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def __aiter__(self):
+            return self._iterate()
+
+        async def _iterate(self):
+            for row in self._rows:
+                yield row
+
+    async def run(query, **_):
+        return _Records([dict(namesake)] if "name_clean" in query else [])
+
+    session = MagicMock()
+    session.run = run
+    driver = MagicMock()
+    driver.session.return_value.__aenter__ = AsyncMock(return_value=session)
+    driver.session.return_value.__aexit__ = AsyncMock(return_value=False)
+    return driver
+
+
+@pytest.mark.parametrize("asked,hint", [
+    ({"vat": "FR32831133772"}, "no_match"),          # another company's
+    ({"registered_as": "831133772"}, "no_match"),
+    ({"vat": "FR70788678720"}, "matched"),           # its own
+    ({}, "matched"),                                 # nothing to hold against it
+])
+@pytest.mark.asyncio
+async def test_a_namesake_with_another_number_is_passed_over(asked, hint):
+    """Amarante, which trains EU staff, and a dissolved Amarante near Lille."""
+    driver = _graph_holding({**_row(name="AMARANTE SARL"), "vat": None, "cik": None,
+                             "registered_as": "788678720"})
+    result = await resolver.resolve(driver, "neo4j", entity_type="Company",
+                                    name="AMARANTE SARL", country="FR", **asked)
+    assert result.hint == hint
+    assert (result.match.tier if result.match else None) == (
+        "name_country" if hint == "matched" else None)
+
+
+@pytest.mark.parametrize("tier,numbers,identified", [
+    ("name_country", {"lei": None, "vat": None, "cik": None, "registered_as": None}, False),
+    ("name_country", {"lei": None, "vat": "FR32831133772"}, True),
+    ("name_country", {"lei": None, "registered_as": "788678720"}, True),
+    ("vat", {"lei": None}, True),                    # found by it
+])
+def test_a_match_says_whether_the_record_has_an_official_number(tier, numbers, identified):
+    result = _resolve_rows([{**_row(), **numbers}], tier, 0.95)
+    assert result.match.identified is identified
