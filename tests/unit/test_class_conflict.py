@@ -1,4 +1,5 @@
 """An assertion that would join two companies' classes becomes a proposal."""
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,8 +29,28 @@ def _driver(rows):
     return driver, session
 
 
-def _record(vat=None, register=None):
-    return {"vat": vat, "registered_as": register, "country": "FRA"}
+def _record(vat=None, register=None, key="a", approved=()):
+    return {"id": key, "vat": vat, "registered_as": register, "country": "FRA",
+            "approved": list(approved)}
+
+
+@pytest.fixture(autouse=True)
+def _nothing_accepted_yet():
+    with patch.object(class_conflict, "_ACCEPTED", class_conflict.AcceptedPairs()):
+        yield
+
+
+def _graph(*records):
+    """A driver over classes of one record each; a read takes a moment."""
+    held = {r["id"]: r for r in records}
+
+    async def read(_query, ids, **_):
+        await asyncio.sleep(0)
+        return _Result([held[i] for i in ids if i in held])
+
+    driver, session = _driver([])
+    session.run = AsyncMock(side_effect=read)
+    return driver
 
 
 @pytest.mark.asyncio
@@ -48,15 +69,15 @@ def _merge(source="a", target="b", entity_type="Company", target_type=None):
                     target_type=target_type, details={"force_auto_merge": True})
 
 
-async def _execute(decision, clash, collect=None):
+async def _execute(decision, clash):
     proposed = AsyncMock(return_value="created")
-    find = AsyncMock(return_value=clash)
-    queue = [] if collect is None else collect
+    accept = AsyncMock(return_value=clash)
+    queue = []
     with patch.object(actions, "_is_settled", AsyncMock(return_value=False)), \
-            patch.object(actions.class_conflict, "find", find), \
+            patch.object(actions.class_conflict, "accept", accept), \
             patch.object(actions, "_propose_candidate", proposed):
         outcome = await actions.execute(MagicMock(), "neo4j", decision=decision, collect=queue)
-    return outcome, queue, proposed, find
+    return outcome, queue, proposed, accept
 
 
 @pytest.mark.asyncio
@@ -77,17 +98,51 @@ async def test_a_link_nothing_forbids_is_asserted():
     proposed.assert_not_called()
 
 
+_OLD, _NEW = "FR32831133772", "788678720"
+
+
 @pytest.mark.asyncio
-async def test_what_the_same_run_joined_counts_already():
-    """A record with a name alone, like two numbered companies at once."""
-    queue = [{"source_id": "a", "target_id": "first"}, {"source_id": "x", "target_id": "y"}]
-    _, _, _, find = await _execute(_merge("a", "second"), None, queue)
-    assert find.call_args.args[2:] == ("a", "first", "second")
+async def test_an_approved_link_not_drawn_yet_counts():
+    """The event is out and the sink has not applied it."""
+    driver = _graph(_record(key="bare", approved=["old"]),
+                    _record(vat=_OLD, key="old"), _record(register=_NEW, key="new"))
+    assert await class_conflict.find(driver, "neo4j", "new", "bare") is not None
+    driver = _graph(_record(key="bare"), _record(register=_NEW, key="new"))
+    assert await class_conflict.find(driver, "neo4j", "new", "bare") is None
+
+
+@pytest.mark.asyncio
+async def test_two_runs_at_once_cannot_join_a_name_to_two_companies():
+    driver = _graph(_record(key="bare"), _record(vat=_OLD, key="old"),
+                    _record(register=_NEW, key="new"))
+    answers = await asyncio.gather(*(
+        class_conflict.accept(driver, "neo4j", company, "bare") for company in ("old", "new")))
+    assert [answer is None for answer in answers] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_what_was_accepted_is_followed_from_link_to_link():
+    driver = _graph(_record(key="bare"), _record(key="bare too"),
+                    _record(vat=_OLD, key="old"), _record(register=_NEW, key="new"))
+    assert await class_conflict.accept(driver, "neo4j", "old", "bare") is None
+    assert await class_conflict.accept(driver, "neo4j", "bare", "bare too") is None
+    assert await class_conflict.accept(driver, "neo4j", "bare too", "new") is not None
+
+
+@pytest.mark.asyncio
+async def test_an_accepted_pair_is_forgotten_once_its_mark_must_be_there():
+    driver = _graph(_record(key="bare"), _record(vat=_OLD, key="old"),
+                    _record(register=_NEW, key="new"))
+    with patch.object(class_conflict.time, "monotonic", return_value=0.0):
+        assert await class_conflict.accept(driver, "neo4j", "old", "bare") is None
+    with patch.object(class_conflict.time, "monotonic",
+                      return_value=class_conflict.REMEMBERED_SECONDS + 1.0):
+        assert await class_conflict.accept(driver, "neo4j", "new", "bare") is None
 
 
 @pytest.mark.asyncio
 async def test_only_companies_have_these_numbers():
     for decision in (_merge(entity_type="Authority"), _merge(target_type="Authority")):
-        outcome, _, _, find = await _execute(decision, None)
+        outcome, _, _, accept = await _execute(decision, None)
         assert outcome == "auto_assert"
-        find.assert_not_called()
+        accept.assert_not_called()
