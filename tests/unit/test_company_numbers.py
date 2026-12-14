@@ -12,6 +12,7 @@ AMARANTE, OTHER = "831133772", "788678720"
     ({"country": "FRA", "registered_as": "788678721"}, set()),       # fails its check
     ({"country": "FRA", "registered_as": "356000000"}, {("FR", "356000000")}),
     ({"country": "BEL", "registered_as": "403170701"}, {("BE", "0403170701")}),
+    ({"country": "BEL", "vat": "BE 403.170.701"}, {("BE", "0403170701")}),
     ({"country": "FIN", "vat": "FI01120389", "registered_as": "0112038-9"}, {("FI", "01120389")}),
     ({"vat": "SE556012579001"}, {("SE", "5560125790")}),
     ({"vat": "PT500697256"}, {("PT", "500697256")}),
