@@ -40,7 +40,7 @@ sets ``Rule.force_auto_merge = True``) bypasses that gate. Reserved for
 deterministic identifier matches — see ``rules/base.py``.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from neo4j import AsyncDriver
@@ -261,9 +261,12 @@ async def _propose_clash(
 ) -> str:
     """An assertion two classes' numbers forbid, as a proposal that says so."""
     prop, left, right = clash
-    flagged = replace(decision, action="flag", details={
-        **decision.details, "conflict": True, "conflicting_property": prop,
-        "left": left, "right": right})
+    flagged = Decision(
+        rule_name=decision.rule_name, action="flag", source_id=decision.source_id,
+        target_id=decision.target_id, confidence=decision.confidence,
+        entity_type=decision.entity_type, target_type=decision.target_type,
+        details={**decision.details, "conflict": True, "conflicting_property": prop,
+                 "left": left, "right": right})
     change = await _propose_candidate(driver, database, decision=flagged, conflict=True)
     return _proposal_outcome(change, conflict=True)
 
