@@ -187,11 +187,15 @@ _REGISTER_NUMBER: dict[str, re.Pattern] = {
 def register_number_in_vat(raw_vat: str | None) -> tuple[str, str] | None:
     """(VAT prefix, register number) when a well-formed VAT is, by a
     documented rule, a legal person's register number; None for every
-    other country, a natural person's VAT, or a malformed one."""
+    other country, a natural person's VAT, or a malformed one. Belgium's
+    were 9 digits until 2005 and still circulate: the leading 0 is put
+    back."""
     parts = split_vat(raw_vat)
     if parts is None:
         return None
     prefix, national = parts
+    if prefix == "BE" and len(national) == 9:
+        national = "0" + national
     rx = _VAT_REGISTER_PART.get(prefix)
     match = rx.match(national) if rx else None
     return (prefix, match.group(1)) if match else None
