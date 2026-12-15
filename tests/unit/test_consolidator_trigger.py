@@ -309,3 +309,24 @@ def test_the_memory_is_bounded(trigger, monkeypatch):
     for seq, gmr_id in enumerate(("a", "b", "a", "c"), start=10):
         _handled(trigger, [_envelope(seq, "UpsertCompany", payload={"gmr_id": gmr_id})])
     assert [entity_id for _, entity_id in trigger._seen_to] == ["a", "c"]
+
+
+def test_a_notice_profile_alone_asks_for_no_run(trigger):
+    """The rules match names and numbers; a profile is read when one asserts."""
+    from src.consolidator.trigger.consumer import asks_for_a_run
+    profile = {"gmr_id": "abc", "notice_postal_codes": ["31000"], "notice_cities": None}
+    assert not asks_for_a_run(_envelope(1, "UpsertCompany", payload=profile))
+    assert asks_for_a_run(_envelope(2, "UpsertCompany", payload={**profile, "name": "Trescal"}))
+    assert asks_for_a_run(_envelope(3, "UpsertCompany", payload={"gmr_id": "abc"}))
+    assert not asks_for_a_run(_envelope(4, "AssertSameAs"))
+    posted = []
+
+    def handler(req):
+        posted.append(json.loads(req.content)["seq"])
+        return httpx.Response(200)
+
+    with patch("src.consolidator.trigger.consumer.httpx.Client", _client_factory(handler)), \
+            patch.object(trigger, "_graph_holds", return_value=0):
+        trigger.handle([_envelope(5, "UpsertCompany", payload=profile),
+                        _envelope(6, "UpsertCompany", payload={**profile, "name": "Trescal"})])
+    assert posted == [6]
