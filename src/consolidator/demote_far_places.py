@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import random
 import sys
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -138,7 +137,8 @@ def report(scan: Scan, sample: int) -> None:
     print(f"to demote: {len(scan.demote)}; kept: {dict(scan.kept)}")
     for (rule, country), n in by.most_common(25):
         print(f"  {rule:28s} {country or '?':4s} {n}")
-    for p in random.Random(15).sample(scan.demote, min(sample, len(scan.demote))):
+    step = max(1, len(scan.demote) // max(sample, 1))
+    for p in scan.demote[::step][:sample]:  # spread over the scan's gmr_id order
         print(f"  {p['names'][0]!r} [{p['details']['left']}]  ~  "
               f"{p['names'][1]!r} [{p['details']['right']}]")
 
