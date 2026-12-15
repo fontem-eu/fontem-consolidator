@@ -35,7 +35,7 @@ async def test_a_class_is_read_with_its_numbered_members_only(driver):
     await _seed(driver)
     # reg's class: reg and ted carry numbers; lyon and tls do not.
     assert await place_check.far(driver, "neo4j", "fuzzy_name_same_country", "lyon", "reg") == (
-        "69 · lyon", "31, 94 · rungis, toulouse")
+        "69 · lyon", "31, IDF · rungis, toulouse")
     assert await place_check.far(driver, "neo4j", "fuzzy_name_same_country", "tls", "reg") is None
     assert await place_check.far(driver, "neo4j", "exact_vat_match", "lyon", "reg") is None
 
