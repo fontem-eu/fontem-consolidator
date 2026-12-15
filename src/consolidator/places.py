@@ -47,7 +47,13 @@ _ALPHA2 = {
     "LIE": "LI", "NLD": "NL", "MKD": "MK", "ALB": "AL", "ROU": "RO", "PRT": "PT", "ISL": "IS",
 }
 _PREFIX = re.compile(r"^[A-Z]{1,2}\s*-\s*(?=\d)")
-_NOT_A_TOWN = re.compile(r"\b(cedex|cdx)\b")
+#: What notices add to a town's name: CEDEX, a city's district.
+_NOT_A_TOWN = re.compile(r"\b(?:cedex|cdx|(?:er|e|eme|ieme)?\s*arrondissement)\b")
+_SAINT = re.compile(r"\bst(e?)\b")
+#: Areas one city spills over: Paris and its départements (prod, 2026-12-15:
+#: 'Atexo Conseil' in Paris 75 and Puteaux 92 read as far apart).
+_ONE_AREA = {"FRA": {"75": "IDF", "77": "IDF", "78": "IDF", "91": "IDF", "92": "IDF", "93": "IDF",
+                     "94": "IDF", "95": "IDF"}}
 
 
 def area(country: str | None, code: str | None) -> str | None:
@@ -58,14 +64,18 @@ def area(country: str | None, code: str | None) -> str | None:
     digits = re.sub(r"\D", "", _PREFIX.sub("", str(code).upper().strip()))
     if len(digits) != want or not digits.strip("0"):
         return None
-    return digits[:2]
+    return _ONE_AREA.get(country or "", {}).get(digits[:2], digits[:2])
 
 
 def town(name: str | None) -> str | None:
-    """A town's name as compared: case, accents, digits and CEDEX aside."""
+    """A town's name as compared: case, accents, digits, spaces and hyphens,
+    CEDEX and a district number aside, "St" as "Saint". "La Celle-St-Cloud"
+    and "la cellesaintcloud" are one town, so are "Paris" and "Paris 3e
+    Arrondissement"."""
     folded = unicodedata.normalize("NFKD", (name or "").casefold())
-    letters = "".join(c for c in folded if c.isalpha() or c == " ")
-    return " ".join(_NOT_A_TOWN.sub(" ", letters).split()) or None
+    letters = "".join(c if c.isalpha() else " " for c in folded if not unicodedata.combining(c))
+    words = _SAINT.sub(r"saint\1", _NOT_A_TOWN.sub(" ", letters))
+    return "".join(words.split()) or None
 
 
 @dataclass(frozen=True)

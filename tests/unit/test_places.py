@@ -8,7 +8,8 @@ from src.consolidator.rules.base import Decision
 
 
 @pytest.mark.parametrize("country, code, want", [
-    ("FRA", "94523", "94"), ("FRA", "F-31000", "31"), ("FRA", "750", None),
+    ("FRA", "69003", "69"), ("FRA", "F-31000", "31"), ("FRA", "750", None),
+    ("FRA", "94523", "IDF"), ("FRA", "75008", "IDF"),  # Paris and its départements: one area
     ("DEU", "D - 10117", "10"), ("PRT", "2720-198", "27"), ("PRT", "0000-000", None),
     ("PRT", "2720", None), ("POL", "00-950", "00"), ("SWE", "111 46", "11"),
     ("BEL", "1000", "10"), ("LVA", "LV-1010", "10"), ("IRL", "D02 X285", None),
@@ -20,7 +21,10 @@ def test_a_postcode_is_read_only_in_its_countrys_form(country, code, want):
 
 @pytest.mark.parametrize("name, want", [
     ("RUNGIS CEDEX", "rungis"), ("Angoulême cedex 9", "angouleme"), ("  ", None),
-    ("Plateau d'Hauteville", "plateau dhauteville"), ("Dublin 2", "dublin"),
+    ("Plateau d'Hauteville", "plateaudhauteville"), ("Dublin 2", "dublin"),
+    ("Paris 3e Arrondissement", "paris"), ("Lyon 1er arrondissement", "lyon"),
+    ("La Celle-St-Cloud", "lacellesaintcloud"), ("la cellesaintcloud", "lacellesaintcloud"),
+    ("Ste Geneviève des Bois", "saintegenevievedesbois"),
 ])
 def test_a_town_is_compared_folded(name, want):
     assert places.town(name) == want
@@ -32,14 +36,14 @@ TRESCAL = {"country": "FRA", "registered_as": "562047050", "postal_code": "94150
 
 def test_a_records_places_are_its_seat_and_its_notices():
     got = places.of(TRESCAL)
-    assert got.areas == {"94", "31"} and got.towns == {"rungis", "toulouse"}
+    assert got.areas == {"IDF", "31"} and got.towns == {"rungis", "toulouse"}
 
 
 def test_a_seat_abroad_says_nothing_of_the_country():
     assert places.of({"country": "DEU", "postal_code": "75008"}, "FRA") == places.Places()
     hq = places.of({"country": "FRA", "postal_code": "75008", "hq_postal_code": "80331",
                     "hq_country": "DE"})
-    assert hq.areas == {"75"}
+    assert hq.areas == {"IDF"}
     assert places.of({"country": "FRA", "hq_postal_code": "69001", "hq_country": "FR"}).areas == {
         "69"}
 
@@ -63,7 +67,8 @@ def test_one_citys_postcode_areas_are_one_town():
 
 def test_a_verdict_reads_both_sides_whole():
     lyon = [{"country": "FRA", "notice_postal_codes": ["69003"], "notice_cities": ["Lyon"]}]
-    assert place_check.verdict("FRA", lyon, [TRESCAL]) == ("69 · lyon", "31, 94 · rungis, toulouse")
+    got = place_check.verdict("FRA", lyon, [TRESCAL])
+    assert got == ("69 · lyon", "31, IDF · rungis, toulouse")
     numbered_in_lyon = {"country": "FRA", "vat": "FR22562047050", "notice_postal_codes": ["69007"]}
     assert place_check.verdict("FRA", lyon, [TRESCAL, numbered_in_lyon]) is None
 
@@ -100,11 +105,11 @@ def _pair(n, o, own, *members):
 async def test_a_name_rule_joining_a_numberless_record_far_away_is_refused():
     driver, session = _driver([_pair("a", "b", LYON, TRESCAL)])
     got = await place_check.far(driver, "neo4j", "fuzzy_name_same_country", "a", "b")
-    assert got == ("69 · lyon", "31, 94 · rungis, toulouse")
+    assert got == ("69 · lyon", "31, IDF · rungis, toulouse")
     assert session.run.call_args.kwargs["pairs"] == [{"n": "a", "o": "b"}, {"n": "b", "o": "a"}]
     driver, _ = _driver([_pair("a", "b", LYON, TRESCAL)])  # the numberless end is the target
     got = await place_check.far(driver, "neo4j", "ml_company_match", "b", "a")
-    assert got == ("31, 94 · rungis, toulouse", "69 · lyon")
+    assert got == ("31, IDF · rungis, toulouse", "69 · lyon")
 
 
 @pytest.mark.asyncio
