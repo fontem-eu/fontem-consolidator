@@ -77,6 +77,22 @@ _ENTITY: dict[str, tuple[str, str]] = {
     "UpsertAuthority": ("Authority", "authority_id"),
 }
 
+# What tender notices say of a record (event-schemas 0.42.0, fontem-api
+# load_ted_company_profiles). No rule finds a candidate by it: the rules
+# match names and numbers, and place_check reads the places when a rule
+# asserts. An UpsertCompany that carries nothing else asks for no run; the
+# first backfill sends about a million of them.
+_PROFILE_ONLY: frozenset[str] = frozenset({
+    "gmr_id", "notice_postal_codes", "notice_cities", "notice_nuts", "notice_websites",
+    "notice_email_domains", "notice_size", "notice_listed", "notice_natural_person",
+    "notice_owner_countries",
+})
+
+PROFILES = Counter(
+    "consolidator_trigger_profile_only_total",
+    "UpsertCompany events that only state a notice profile, passed over",
+)
+
 # Entities remembered as consolidated, the longest unseen forgotten first.
 # About 200 bytes each.
 _REMEMBERED = 1_000_000
@@ -85,6 +101,17 @@ REPEATS = Counter(
     "consolidator_trigger_repeats_total",
     "Events passed over: their entity was consolidated after the graph had them",
 )
+
+
+def asks_for_a_run(ev: EventEnvelope) -> bool:
+    """An input event that can change what the rules find."""
+    if ev.event_type not in INPUT_TYPES:
+        return False
+    keys = set(ev.payload or ())
+    if ev.event_type == "UpsertCompany" and keys - {"gmr_id"} and keys <= _PROFILE_ONLY:
+        PROFILES.inc()
+        return False
+    return True
 
 
 def _entity(ev: EventEnvelope) -> tuple[str, str] | None:
@@ -175,12 +202,12 @@ class ConsolidatorTrigger(EventConsumer):
     def handle(self, batch: list[EventEnvelope]) -> None:
         # Filter early — we don't want to spend executor slots on
         # events the trigger will skip.
-        to_dispatch = [ev for ev in batch if ev.event_type in INPUT_TYPES]
+        to_dispatch = [ev for ev in batch if asks_for_a_run(ev)]
         skipped = len(batch) - len(to_dispatch)
         if not to_dispatch:
             if skipped:
                 logger.debug(
-                    "batch: skipped=%d (all non-INPUT_TYPES)", skipped,
+                    "batch: skipped=%d (nothing that asks for a run)", skipped,
                 )
             return
         graph_seq = self._graph_holds()
