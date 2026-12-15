@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 from neo4j import AsyncDriver
 
 from src.config import settings
-from src.consolidator import audit, class_conflict, eventlog
+from src.consolidator import audit, class_conflict, eventlog, place_check
 from src.consolidator.rules.base import Decision
 from src.consolidator.wikidata import links as wikidata_links
 
@@ -232,6 +232,16 @@ async def _execute_assert(
     # used to hide that by deleting the duplicate node.
     if await _is_settled(driver, database, decision=decision):
         return "noop"
+
+    # A name rule joining a record without a number to one far from it: a
+    # namesake as likely as the firm. Asked before the classes' numbers, so
+    # a refused pair is not remembered as accepted.
+    if decision.entity_type == decision.target_label == "Company":
+        apart = await place_check.far(
+            driver, database, decision.rule_name, decision.source_id, decision.target_id)
+        if apart:
+            return await _propose_clash(
+                driver, database, decision, (place_check.PLACES, *apart))
 
     # The rule compared the two ends. Their classes become one: if those hold
     # two companies' numbers, no likeness of the ends makes them one company.
