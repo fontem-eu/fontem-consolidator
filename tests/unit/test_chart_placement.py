@@ -64,3 +64,18 @@ def test_only_the_french_job_names_its_register(tmp_path):
                if name.startswith("consolidator-cover")}
     assert command["consolidator-cover"] == ["python", "-m", "src.consolidator.cover"]
     assert command["consolidator-cover-decp-fr"][-2:] == ["--register", "decp-fr"]
+
+
+def test_a_cover_run_missed_by_more_than_an_hour_waits_for_next_week(tmp_path):
+    """Resuming a suspended CronJob with no starting deadline starts its last
+    missed run at once, beside the register load it has to follow."""
+    values = tmp_path / "values.yaml"
+    values.write_text(yaml.safe_dump({"cover": {"enabled": True},
+                                      "coverDecpFr": {"enabled": True}}))
+    out = subprocess.run(
+        ["helm", "template", "t", "deployment", "-f", str(values)],
+        capture_output=True, text=True, check=True, cwd=".",
+    ).stdout
+    deadlines = {doc["metadata"]["name"]: doc["spec"].get("startingDeadlineSeconds")
+                 for doc in yaml.safe_load_all(out) if doc and doc["kind"] == "CronJob"}
+    assert deadlines == {"consolidator-cover": 3600, "consolidator-cover-decp-fr": 3600}
