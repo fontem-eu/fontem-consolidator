@@ -29,6 +29,13 @@ metadata:
 spec:
   suspend: {{ $cover.suspended | default false }}
   schedule: {{ $cover.schedule | default "30 6 * * 1" | quote }}
+  {{- /*
+  A cover job follows its register's load, so a run missed by more than an
+  hour waits for next week. Without the deadline, resuming a suspended
+  CronJob starts its latest missed run at once: on 2026-12-07 that ran
+  BASE's cover beside the load it has to follow.
+  */}}
+  startingDeadlineSeconds: {{ $cover.startingDeadlineSeconds | default 3600 }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
