@@ -217,3 +217,26 @@ def test_names_far_apart_is_what_the_rule_would_not_even_propose():
     assert not dm.different(near["a"], near["b"], "names_differ")
     assert dm.different({}, {}, "country_differs")
     assert not dm.different({}, {}, "homonym_firms")
+
+
+def test_restore_reads_the_pairs_and_scans_nothing(tmp_path):
+    path = tmp_path / "pairs.json"
+    path.write_text('[{"source_id": "a", "target_id": "b", "a_name": "ignored"}]', encoding="utf-8")
+    seen = {}
+
+    async def _restore(_driver, _database, spec, pairs, *, confidence, reason):
+        seen.update(spec=spec, pairs=pairs, confidence=confidence, reason=reason)
+        return 1, 0
+
+    class _Opts:
+        restore = str(path)
+
+    with patch.object(dm.demotion, "restore", _restore), \
+         patch.object(dm, "scan_graph", AsyncMock(side_effect=AssertionError("scanned"))), \
+         patch("src.consolidator.neo4j.client.get_driver", AsyncMock()), \
+         patch("src.consolidator.neo4j.client.close_driver", AsyncMock()):
+        out = io.StringIO()
+        assert asyncio.run(dm.run(_Opts(), out)) is True
+    assert seen["pairs"] == [{"source_id": "a", "target_id": "b"}]
+    assert seen["confidence"] == AUTO and seen["spec"].rule == "fuzzy_name_same_country"
+    assert '"asserted": 1' in out.getvalue()

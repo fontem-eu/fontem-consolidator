@@ -51,6 +51,10 @@ name, a name other firms carry, one word -- are kept and counted as
 takes the name of the last notice, and the links drawn under its old name
 joined, for one, Philips Polska and Siemens Healthcare.
 
+--restore FILE asserts again the pairs a JSON file lists (source_id,
+target_id), through demotion.restore: for pairs a run demoted by mistake.
+It scans nothing.
+
 Run it as its own Job, or a process with the consolidator's environment
 (Neo4j, EVENTS_DATABASE_URL). A run that stops short exits 1.
 """
@@ -320,11 +324,37 @@ async def run_once(driver, opts: argparse.Namespace, out: TextIO,
     return outcome[1]
 
 
+RESTORED = ("asserted again: demote_fuzzy_names --different-only took the pair back "
+            "for words after the legal form alone (2026-12-20)")
+
+
+def read_pairs(path: str) -> list[dict]:
+    """The pairs a --restore file lists, keys only."""
+    with open(path, encoding="utf-8") as f:
+        return [{"source_id": p["source_id"], "target_id": p["target_id"]} for p in json.load(f)]
+
+
+async def run_restore(driver, path: str, out: TextIO) -> bool:
+    """--restore: assert again the pairs the file lists. True when every
+    batch landed."""
+    pairs = read_pairs(path)
+    asserted, proposed = await demotion.restore(
+        driver, settings.neo4j_database, SPEC, pairs,
+        confidence=FuzzyNameSameCountry.auto_merge_threshold, reason=RESTORED)
+    complete = asserted + proposed == len(pairs)
+    json.dump({"restore": path, "pairs": len(pairs), "asserted": asserted,
+               "proposed": proposed, "complete": complete}, out)
+    out.write("\n")
+    return complete
+
+
 async def run(opts: argparse.Namespace, out: TextIO) -> bool:
     """Once, or window by window until nothing is left. True when complete."""
     from src.consolidator.neo4j.client import close_driver, get_driver  # pylint: disable=import-outside-toplevel
     driver = await get_driver()
     try:
+        if getattr(opts, "restore", None):
+            return await run_restore(driver, opts.restore, out)
         if not opts.window:
             return await run_once(driver, opts, out)
         start, end = _parse_window(opts.window)
@@ -352,6 +382,8 @@ def main(argv: list[str] | None = None) -> None:
                         help="leave the demoted pairs out of the report")
     parser.add_argument("--different-only", action="store_true",
                         help="demote only pairs the evidence says are two firms")
+    parser.add_argument("--restore", metavar="FILE",
+                        help="assert again the pairs a JSON file lists; scan nothing")
     parser.add_argument("--page", type=int, default=10_000,
                         help="companies per scan transaction (prod limits one to 90 s)")
     parser.add_argument("--kept-sample", type=int, default=500,

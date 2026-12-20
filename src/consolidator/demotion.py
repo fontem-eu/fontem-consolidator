@@ -168,6 +168,42 @@ async def demote(  # pylint: disable=too-many-arguments
     return done, True
 
 
+async def restore(  # pylint: disable=too-many-arguments
+    driver, database: str, spec: Demotion, pairs: list[dict], *, confidence: float,
+    reason: str, batch: int = 200,
+) -> tuple[int, int]:
+    """Assert again pairs a demotion took back by mistake, through
+    actions.execute with a "merge" decision: the rules' own assertion path,
+    so the place and one-company guards still apply, and a pair they refuse
+    stays a proposal that says why. Each batch's AssertSameAs events are
+    written, then marked, as a run's are (engine._flush_pending_events);
+    a batch whose events did not all land stops the run, marking nothing.
+    (asserted, left as proposals)."""
+    target_type = None if spec.target_label == spec.source_label else spec.target_label
+    asserted = proposed = 0
+    for start in range(0, len(pairs), batch):
+        pending: list[dict] = []
+        for p in pairs[start:start + batch]:
+            outcome = await actions.execute(driver, database, collect=pending, decision=Decision(
+                rule_name=spec.rule, action="merge", source_id=p["source_id"],
+                target_id=p["target_id"], confidence=confidence,
+                entity_type=spec.source_label, target_type=target_type,
+                details={"restored": reason}))
+            if outcome != "auto_assert":
+                proposed += 1
+        if not pending:
+            continue
+        sent = await eventlog.emit_assert_same_as_many(pending)
+        if sent != len(pending):
+            logger.error("restore: {s}/{n} AssertSameAs landed; stopping", s=sent, n=len(pending))
+            return asserted, proposed
+        await actions.mark_asserted(driver, database, pending)
+        asserted += len(pending)
+        logger.info("restore: {a} asserted again, {p} left as proposals, of {t}",
+                    a=asserted, p=proposed, t=len(pairs))
+    return asserted, proposed
+
+
 def stranded_query(spec: Demotion) -> str:
     """Pairs a demotion's retraction reached but its lift did not: the
     sink wrote the :NOT_SAME_AS with the demotion's reviewer tag and the

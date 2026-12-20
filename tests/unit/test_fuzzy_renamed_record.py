@@ -150,3 +150,13 @@ def test_word_order_and_a_number_for_a_name_are_not_far_apart(a, b):
 ])
 def test_two_firms_are_far_apart(a, b):
     assert names_far_apart(a, b, "POL")
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Alcon Polska Sp. z o. o., ul. Marynarska 15, 02-674 Warszawa",
+     "ALCON POLSKA SPÓŁKA Z OGRANICZONĄ ODPOWIEDZIALNOŚCIĄ"),
+    ("Rosenbauer Polska sp. z o.o. – Lider, ul. Warszawska 5, 05-092 Łomianki",
+     "Rosenbauer Polska Spółka z ograniczoną odpowiedzialnością"),
+])
+def test_what_a_notice_writes_after_the_legal_form_is_not_the_name(a, b):
+    assert not names_far_apart(a, b, "POL")
