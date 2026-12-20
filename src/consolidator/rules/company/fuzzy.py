@@ -24,6 +24,12 @@ Pipeline:
      other pair is capped below the threshold, so it is proposed for
      review, never asserted.
 
+Since 2026-12-20 (owner) the rule takes only the same name: pairs whose
+names differ are ml_company_match's, which found more of them with fewer
+false proposals (ml/README.md), and settings.fuzzy_propose_names_differ
+brings the old path back. Its same-name path stays until a same-name model
+matches it: ml_same_name_match runs beside it, ahead of it in the engine.
+
 Why 6 (owner, 2026-11-23: "merged stuff has very low FPR"): Latvia's
 register load drew 57 fuzzy assertions on prod and 15 were two companies
 -- "A Tehnika" / "AD TEHNIKA", "GP Projects" / "GPT Projects", "M
@@ -397,10 +403,13 @@ class FuzzyNameSameCountry(Rule):
             sim = JaroWinkler.normalized_similarity(norm_self, norm_other)
             # The same name needs no score: what the score and the
             # shared-prefix guard stand in for is the question it answers.
-            if not same_company_name(entity.properties, props) and (
-                sim < threshold or not _shared_prefix_ok(norm_self, norm_other, threshold)
-            ):
-                continue
+            if not same_company_name(entity.properties, props):
+                # Names that differ are ml_company_match's (owner, 2026-12-20):
+                # it beat this path on every comparison since 2026-11-23.
+                if not settings.fuzzy_propose_names_differ:
+                    continue
+                if sim < threshold or not _shared_prefix_ok(norm_self, norm_other, threshold):
+                    continue
             if not _numbers_agree(entity.properties["name"], props.get("name") or ""):
                 continue
             out.append(

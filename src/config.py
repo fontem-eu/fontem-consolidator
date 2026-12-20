@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # suffixes stripped). 0.92 keeps very-close variants while rejecting
     # parent/subsidiary pairs like "SOCOTEC" vs "SOCOTEC CONSTRUCTION" (~0.88).
     fuzzy_name_threshold: float = 0.92
+    # The fuzzy rule's proposals for names that differ (typos, added words):
+    # retired 2026-12-20 for ml_company_match, which proposes them better.
+    # True brings the old path back; its same-name path is unaffected.
+    fuzzy_propose_names_differ: bool = False
     # Minimum length of the normalised (legal-form-stripped) name for the
     # fuzzy rule to consider it at all. A 1-3 character remainder like "MBS"
     # or "GK" matches dozens of unrelated companies per country and carries
