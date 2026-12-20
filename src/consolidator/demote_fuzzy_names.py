@@ -328,11 +328,16 @@ RESTORED = ("asserted again: demote_fuzzy_names --different-only took the pair b
             "for words after the legal form alone (2026-12-20)")
 
 
+def read_pairs(path: str) -> list[dict]:
+    """The pairs a --restore file lists, keys only."""
+    with open(path, encoding="utf-8") as f:
+        return [{"source_id": p["source_id"], "target_id": p["target_id"]} for p in json.load(f)]
+
+
 async def run_restore(driver, path: str, out: TextIO) -> bool:
     """--restore: assert again the pairs the file lists. True when every
     batch landed."""
-    with open(path, encoding="utf-8") as f:
-        pairs = [{"source_id": p["source_id"], "target_id": p["target_id"]} for p in json.load(f)]
+    pairs = read_pairs(path)
     asserted, proposed = await demotion.restore(
         driver, settings.neo4j_database, SPEC, pairs,
         confidence=FuzzyNameSameCountry.auto_merge_threshold, reason=RESTORED)
