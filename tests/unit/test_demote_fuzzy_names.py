@@ -118,6 +118,7 @@ def test_a_run_demotes_through_demotion_with_company_on_both_ends():
     class _Opts:
         dry_run, batch, page, kept_sample = False, 50, 10, 5
         pause, window, tz, no_pairs = 1.5, None, "Europe/Lisbon", False
+        different_only = False
 
     async def _scan_graph(*_a, **_k):
         return scan
@@ -180,3 +181,39 @@ def test_utc_needs_no_tz_database():
     """The image has no tz database; a window in UTC must still work."""
     assert dm._zone("UTC") is timezone.utc
     assert dm._zone("utc") is timezone.utc
+
+
+def _pol(a_id, a, b_id, b):
+    edge = _edge(a_id, a, b_id, b)
+    edge["a"]["country"] = edge["b"]["country"] = "POL"
+    return edge
+
+
+#: Prod, 2026-12-20: Philips Polska's record (its VAT) next to a record its
+#: links were drawn to while a notice had it named "Siemens Healthcare".
+RENAMED = _pol("p1", {"name": "PHILIPS POLSKA spółka z ograniczoną odpowiedzialnością",
+                      "vat": "PL5260210955"},
+               "s1", {"name": "Siemens Healthcare Sp. z o.o."})
+
+
+def test_different_only_demotes_what_says_two_firms_and_keeps_near_names():
+    scan = dm.Scan(different_only=True)
+    asyncio.run(dm.classify_page(_Session(), EDGES + [RENAMED], scan))
+    assert {p["source_id"]: p["reason"] for p in scan.demote} == {
+        "a2": "identifier_conflict", "p1": "names_differ"}
+    # A typo of one name is not evidence of two firms: kept, and counted.
+    assert scan.kept_why["not_different:names_differ"] == 1
+    assert dm.report(scan, dry_run=True, outcome=(0, True))["different_only"] is True
+
+
+def test_without_the_option_every_pair_the_rule_would_not_assert_is_demoted():
+    scan = _scan(EDGES + [RENAMED])
+    assert {p["source_id"] for p in scan.demote} == {"a2", "a3", "p1"}
+
+
+def test_names_far_apart_is_what_the_rule_would_not_even_propose():
+    assert dm.different(RENAMED["a"], RENAMED["b"], "names_differ")
+    near = EDGES[2]
+    assert not dm.different(near["a"], near["b"], "names_differ")
+    assert dm.different({}, {}, "country_differs")
+    assert not dm.different({}, {}, "homonym_firms")
