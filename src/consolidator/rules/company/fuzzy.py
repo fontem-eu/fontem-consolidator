@@ -613,16 +613,20 @@ def renamed_from(entity: dict, linked_names: list[str]) -> str | None:
     stay when the name changes, so the next assertion under the new name
     joins two firms.
     """
-    name = entity.get("name") or ""
-    norm = _normalise(name)
-    country = entity.get("country")
     for other in linked_names:
-        if not other or same_name(name, other, country):
-            continue
-        sim = JaroWinkler.normalized_similarity(norm, _normalise(other))
-        if sim < settings.fuzzy_name_threshold:
+        if other and names_far_apart(entity.get("name") or "", other, entity.get("country")):
             return other
     return None
+
+
+def names_far_apart(name_a: str, name_b: str, country: str | None) -> bool:
+    """Too far apart for this rule to propose the pair: not the same name
+    (legal_forms.same_name in `country`), and below fuzzy_name_threshold
+    once normalised."""
+    if same_name(name_a, name_b, country):
+        return False
+    sim = JaroWinkler.normalized_similarity(_normalise(name_a), _normalise(name_b))
+    return sim < settings.fuzzy_name_threshold
 
 
 async def _mark_renamed(driver, entity: Entity, candidates: list[Candidate]) -> None:

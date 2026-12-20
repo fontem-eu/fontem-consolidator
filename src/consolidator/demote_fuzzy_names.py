@@ -42,6 +42,15 @@ the window closes; it exits once a scan finds nothing left to demote. A
 killed run is resumed by starting it again. --no-pairs keeps the 300k
 demoted pairs out of the report (prod: the Job's log).
 
+--different-only demotes only the pairs the rule's evidence says are two
+firms (DIFFERENT_REASONS): identifiers or numbers that disagree, another
+country, or names too far apart for the rule to propose them
+(fuzzy.names_far_apart). The rest it would demote -- a near variant of the
+name, a name other firms carry, one word -- are kept and counted as
+"not_different:<reason>". Prod, 2026-12-20: a record found by its VAT
+takes the name of the last notice, and the links drawn under its old name
+joined, for one, Philips Polska and Siemens Healthcare.
+
 Run it as its own Job, or a process with the consolidator's environment
 (Neo4j, EVENTS_DATABASE_URL). A run that stops short exits 1.
 """
@@ -73,6 +82,7 @@ from src.consolidator.rules.company.fuzzy import (
     _normalise,
     ambiguous_name,
     demotion_reason,
+    names_far_apart,
     read_relatives,
     relatives_prefix,
     same_company_name,
@@ -84,6 +94,10 @@ REVIEWER = "demote_fuzzy_names"
 REASON = ("demoted: fuzzy_name_same_country now asserts only the same name with no "
           "identifier conflict (owner's low-FPR bar, fontem/gitops#765); back in review")
 SPEC = Demotion(rule=RULE, reviewer=REVIEWER, reason=REASON)
+
+#: Demotion reasons that say the two records are two firms, whatever the
+#: rest of the class says; names_differ only when the names are far apart.
+DIFFERENT_REASONS = frozenset({"identifier_conflict", "numbers_differ", "country_differs"})
 
 _PROPS = ".name, .name_clean, .country, .lei, .vat, .cik, .registered_as"
 #: Every standing assertion of the rule, read once from its start node,
@@ -112,6 +126,7 @@ class Scan:
     kept_why: Counter = field(default_factory=Counter)
     kept_sample: list[dict] = field(default_factory=list)
     sample_size: int = 500
+    different_only: bool = False
     seen: set = field(default_factory=set)
     rng: random.Random = field(default_factory=lambda: random.Random(765))
 
@@ -181,11 +196,22 @@ def classify(row: dict, scan: Scan, relatives: list[dict] | None = None) -> None
         kept = f"shared_{tie}" if tie else None
     if kept is None and row.get("reviewer"):
         kept = "reviewed"
+    if kept is None and scan.different_only and not different(a, b, reason):
+        kept = f"not_different:{reason}"
     if kept:
         scan.keep(pair, kept)
         return
     confidence, details = proposal(a, b, reason)
     scan.demote.append({**pair, "reason": reason, "confidence": confidence, "details": details})
+
+
+def different(a: dict, b: dict, reason: str) -> bool:
+    """Does the reason a pair is demoted say the records are two firms?
+    (--different-only.)"""
+    if reason in DIFFERENT_REASONS:
+        return True
+    return reason == "names_differ" and names_far_apart(
+        a.get("name") or "", b.get("name") or "", a.get("country"))
 
 
 async def classify_page(session, rows: list[dict], scan: Scan) -> None:
@@ -205,12 +231,12 @@ async def classify_page(session, rows: list[dict], scan: Scan) -> None:
         classify(row, scan, relatives.get(f"{row['a_id']}|{row['b_id']}"))
 
 
-async def scan_graph(driver, database: str, page: int = 10_000,
-                     kept_sample: int = 500) -> Scan:
+async def scan_graph(driver, database: str, page: int = 10_000,  # pylint: disable=too-many-arguments
+                     kept_sample: int = 500, *, different_only: bool = False) -> Scan:
     """Read every standing assertion of the rule, page by page. Each page's
     rows are read in full before the next query: one open result per
     session."""
-    out = Scan(sample_size=kept_sample)
+    out = Scan(sample_size=kept_sample, different_only=different_only)
     async with driver.session(database=database) as session:
         async for after, upto in _pages(session, page):
             result = await session.run(_SCAN, rule=RULE, after=after, upto=upto)
@@ -225,6 +251,7 @@ def report(scan: Scan, *, dry_run: bool, outcome: tuple[int, bool]) -> dict:
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "dry_run": dry_run,
+        "different_only": scan.different_only,
         "rule": RULE,
         "counts": {
             "assertions": len(scan.seen),
@@ -276,7 +303,8 @@ async def run_once(driver, opts: argparse.Namespace, out: TextIO,
     nothing is left to demote."""
     if not opts.dry_run:
         await demotion.repair_stranded(driver, settings.neo4j_database, SPEC, _propose_stranded)
-    scan = await scan_graph(driver, settings.neo4j_database, opts.page, opts.kept_sample)
+    scan = await scan_graph(driver, settings.neo4j_database, opts.page, opts.kept_sample,
+                            different_only=opts.different_only)
     logger.info("{mode}: {n} assertions by {rule}; {k} kept, {d} to demote",
                 mode="DRY RUN" if opts.dry_run else "scan", n=len(scan.seen), rule=RULE,
                 k=scan.kept, d=len(scan.demote))
@@ -322,6 +350,8 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--tz", default="Europe/Lisbon", help="the window's timezone")
     parser.add_argument("--no-pairs", action="store_true",
                         help="leave the demoted pairs out of the report")
+    parser.add_argument("--different-only", action="store_true",
+                        help="demote only pairs the evidence says are two firms")
     parser.add_argument("--page", type=int, default=10_000,
                         help="companies per scan transaction (prod limits one to 90 s)")
     parser.add_argument("--kept-sample", type=int, default=500,
