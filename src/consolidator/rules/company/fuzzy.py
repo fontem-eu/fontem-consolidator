@@ -397,20 +397,8 @@ class FuzzyNameSameCountry(Rule):
         out: list[Candidate] = []
         for rec in records:
             props = dict(rec["node"])
-            norm_other = _normalise(props.get("name") or "")
-            if len(norm_other) < settings.fuzzy_min_distinctive_chars:
-                continue
-            sim = JaroWinkler.normalized_similarity(norm_self, norm_other)
-            # The same name needs no score: what the score and the
-            # shared-prefix guard stand in for is the question it answers.
-            if not same_company_name(entity.properties, props):
-                # Names that differ are ml_company_match's (owner, 2026-12-20):
-                # it beat this path on every comparison since 2026-11-23.
-                if not settings.fuzzy_propose_names_differ:
-                    continue
-                if sim < threshold or not _shared_prefix_ok(norm_self, norm_other, threshold):
-                    continue
-            if not _numbers_agree(entity.properties["name"], props.get("name") or ""):
+            sim = _similarity_kept(entity.properties, norm_self, props, threshold)
+            if sim is None:
                 continue
             out.append(
                 Candidate(
@@ -453,6 +441,27 @@ class FuzzyNameSameCountry(Rule):
             entity_type="Company",
             details=details,
         )
+
+
+def _similarity_kept(entity: dict, norm_self: str, other: dict, threshold: float) -> float | None:
+    """The pair's Jaro-Winkler score if the rule takes it on; None if it
+    passes it over (too short, a name that differs, other numbers)."""
+    norm_other = _normalise(other.get("name") or "")
+    if len(norm_other) < settings.fuzzy_min_distinctive_chars:
+        return None
+    sim = JaroWinkler.normalized_similarity(norm_self, norm_other)
+    # The same name needs no score: what the score and the shared-prefix
+    # guard stand in for is the question it answers.
+    if not same_company_name(entity, other):
+        # Names that differ are ml_company_match's (owner, 2026-12-20): it beat
+        # this path on every comparison since 2026-11-23.
+        if not settings.fuzzy_propose_names_differ:
+            return None
+        if sim < threshold or not _shared_prefix_ok(norm_self, norm_other, threshold):
+            return None
+    if not _numbers_agree(entity["name"], other.get("name") or ""):
+        return None
+    return sim
 
 
 def same_company_name(a: dict, b: dict) -> bool:
