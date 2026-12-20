@@ -17,10 +17,12 @@ Pipeline:
      the SAME name -- identical once legal form, punctuation, quotes,
      case and diacritics are set aside (legal_forms.same_name) -- no
      identifier conflicts (VAT against register number included, see
-     conflict.vat_register_conflict), and no other registered firm the
+     conflict.vat_register_conflict), no other registered firm the
      name could mean (ambiguous_name: a bare brand of a group, homonym
-     firms with their own LEIs). Every other pair is capped below the
-     threshold, so it is proposed for review, never asserted.
+     firms with their own LEIs), and the record was not just renamed
+     (renamed_from: its name links were drawn under a far name). Every
+     other pair is capped below the threshold, so it is proposed for
+     review, never asserted.
 
 Why 6 (owner, 2026-11-23: "merged stuff has very low FPR"): Latvia's
 register load drew 57 fuzzy assertions on prod and 15 were two companies
@@ -408,6 +410,7 @@ class FuzzyNameSameCountry(Rule):
                 )
             )
         await _mark_ambiguous_names(driver, entity, out)
+        await _mark_renamed(driver, entity, out)
         return out
 
     async def resolve(self, entity: Entity, candidate: Candidate) -> Decision:
@@ -430,6 +433,7 @@ class FuzzyNameSameCountry(Rule):
         confidence, details = review_cap(
             entity.properties, candidate.entity.properties, sim,
             ambiguity=candidate.context.get("ambiguous_name"),
+            renamed=candidate.context.get("renamed_from"),
         )
         return Decision(
             rule_name=self.name,
@@ -577,6 +581,71 @@ async def read_relatives(session, rows: list[dict]) -> dict[str, list[dict]]:
     return out
 
 
+#: The links that say what a record was called when they were drawn: this
+#: rule's own, made between names it asserts or proposes. Not the ML rule's,
+#: which links reordered and abbreviated names on purpose ("Zakład Usług
+#: Leśnych Tadeusz Cichoń" / "Tadeusz Cichoń – Zakład Usług Leśnych") and
+#: real renames ("Manvia" / "Mota-Engil ATIV"): 2,148 such links on prod,
+#: 2026-12-20, nearly all right.
+NAME_LINK_METHODS = ("fuzzy_name_same_country",)
+
+#: The names of the companies an entity is linked to by name, either way.
+NAME_LINKS_QUERY = """
+MATCH (e:Company {gmr_id: $id})-[link:SAME_AS]-(n:Company)
+WHERE coalesce(link.method, link.rule) IN $methods AND n.gmr_id <> $id
+RETURN DISTINCT n.name AS linked_name
+LIMIT 200
+"""
+
+
+def renamed_from(entity: dict, linked_names: list[str]) -> str | None:
+    """A name the entity's name links were drawn under and its own name is
+    now far from -- not the same name, and too far apart for the rule to
+    propose the pair; None when there is none.
+
+    A record found by its VAT number takes the name of the last notice
+    that named it, and some notices pair one firm's name with another's
+    number. On 2026-12-09 prod's HUS-yhtymä (HUS's VAT, FI15675350) was
+    called "Siemens Healthcare" for some hours, and the rule linked it to
+    four Siemens Healthcare records; Philips Polska's record (its VAT
+    PL5260210955) went through the same, and joined Philips and Siemens
+    Healthcare in Poland into one company. Links drawn under the old name
+    stay when the name changes, so the next assertion under the new name
+    joins two firms.
+    """
+    name = entity.get("name") or ""
+    norm = _normalise(name)
+    country = entity.get("country")
+    for other in linked_names:
+        if not other or same_name(name, other, country):
+            continue
+        sim = JaroWinkler.normalized_similarity(norm, _normalise(other))
+        if sim < settings.fuzzy_name_threshold:
+            return other
+    return None
+
+
+async def _mark_renamed(driver, entity: Entity, candidates: list[Candidate]) -> None:
+    """Set context["renamed_from"] (renamed_from's verdict) on each
+    candidate with the entity's very name: the ones the rule would
+    assert. Fails closed, as _mark_ambiguous_names does: links that could
+    not be read are "name_links_unread", and the pair is proposed."""
+    pending = [c for c in candidates if same_company_name(entity.properties, c.entity.properties)]
+    if not pending:
+        return
+    try:
+        async with driver.session() as session:
+            result = await session.run(NAME_LINKS_QUERY, id=entity.id,
+                                       methods=list(NAME_LINK_METHODS))
+            names = [rec.get("linked_name") async for rec in result]
+        verdict = renamed_from(entity.properties, [n for n in names if isinstance(n, str)])
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("fuzzy_name: reading an entity's name links failed: {}", exc)
+        verdict = "name_links_unread"
+    for c in pending:
+        c.context["renamed_from"] = verdict
+
+
 async def _mark_ambiguous_names(driver, entity: Entity, candidates: list[Candidate]) -> None:
     """Set context["ambiguous_name"] (ambiguous_name's verdict) on each
     candidate with the entity's very name. Fails closed: a pair whose
@@ -599,7 +668,8 @@ async def _mark_ambiguous_names(driver, entity: Entity, candidates: list[Candida
 
 
 def review_cap(a: dict, b: dict, sim: float, *,
-               ambiguity: str | None = None) -> tuple[float, dict]:
+               ambiguity: str | None = None,
+               renamed: str | None = None) -> tuple[float, dict]:
     """The confidence a pair the guards let through is emitted at, and why.
 
     The engine asserts a flag at or above auto_merge_threshold, so this is
@@ -610,6 +680,10 @@ def review_cap(a: dict, b: dict, sim: float, *,
       spelling, is capped at SINGLE_TOKEN_CONFIDENCE (_rests_on_one_token);
     - the same name that more than one firm may carry (`ambiguity`, from
       ambiguous_name) is capped at NAMES_DIFFER_CONFIDENCE;
+    - the same name on a record that was just renamed (`renamed`, from
+      renamed_from: its name links were drawn under another name) is
+      capped at NAMES_DIFFER_CONFIDENCE: its new name may be another
+      firm's, written next to its number by a notice;
     - the same name otherwise is asserted: emitted at no less than
       auto_merge_threshold, since what the score approximates is already
       settled ("J. Chodacki, A.Misztal Medica Sp.j." and "J.CHODACKI,
@@ -632,6 +706,9 @@ def review_cap(a: dict, b: dict, sim: float, *,
     if ambiguity:
         details["ambiguous_name"] = ambiguity
         return min(sim, NAMES_DIFFER_CONFIDENCE), details
+    if renamed:
+        details["renamed_from"] = renamed
+        return min(sim, NAMES_DIFFER_CONFIDENCE), details
     return max(sim, FuzzyNameSameCountry.auto_merge_threshold), details
 
 
@@ -644,7 +721,9 @@ def demotion_reason(a: dict, b: dict, *, ambiguity: str | None = None) -> str | 
     rule cannot disagree about an assertion. A pair that is not the same
     name is "names_differ" whatever it scores: the rule proposes it at
     best. `ambiguity` is ambiguous_name's verdict on the pair's
-    relatives; the caller reads them.
+    relatives; the caller reads them. review_cap's `renamed` is not asked:
+    it is about the links a record stands in, the very ones this judges,
+    so an assertion is never demoted for the links beside it.
     """
     name_a, name_b = a.get("name") or "", b.get("name") or ""
     norm_a, norm_b = _normalise(name_a), _normalise(name_b)
