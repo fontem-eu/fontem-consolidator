@@ -124,3 +124,49 @@ larger effect is nodes without contracts gaining their cluster's (name-only →
 context regime: 1.4% → 16% at FP0, 25% → 56% at FP0.1). Pool only links that
 cleared FP0 or an identifier, and check identifiers across both clusters before
 asserting, or one wrong link pulls the next ones with it.
+
+# Would a recurrent network beat the trees? (2026-12-20, `rnn_vs_trees.py`)
+
+The owner asked whether an RNN instead of the gradient-boosted trees would do
+better. Four models on company-match v4's rows (`ml/train_v4.load`: 92,197 rows
+from `base-pt-v4`, `base-pt-pooled-v4` and `hand-labels-v4`, sha256 checked
+against `ml/releases/company-match-v4.json`). Same context masking, same five
+folds, same country weights; each model scored out of fold and given the
+thresholds it would ship with (reliable negatives only: FP0 to assert, FPR 0.1%
+to propose). Found / asserted, real pairs:
+
+| model | outside Portugal | Portugal | AUC |
+|---|---|---|---|
+| **trees** (the shipped recipe, 62 v4 features) | **21.4% / 3.1%** | **58.2% / 14.1%** | **0.993** |
+| MLP on the same 62 features | 10.2% / 0.4% | 39.4% / 4.4% | 0.991 |
+| char-level siamese BiGRU, names only | 2.6% / 0.4% | 11.2% / 1.7% | 0.955 |
+| hybrid: the BiGRU's name encoding beside the 62 features | 15.2% / 1.6% | 38.1% / 5.5% | 0.990 |
+
+The trees row reproduces the v4 model card to the decimal, so the comparison is
+on the shipped footing. Reading it:
+
+- **The input matters more than the model family.** On names alone a recurrent
+  network separates little at these thresholds. Two firms often carry near-same
+  names, and one firm many spellings; what tells them apart is the contract
+  context, which the features already carry.
+- **On the same features, the trees win.** Both networks have AUCs close to the
+  trees', but the thresholds are set at the extremes (no reliable negative
+  above the automatic line), and there the trees separate much better.
+  Networks smooth their scores; a handful of confident negatives sets their
+  line high.
+- **The names do add something to a network** (hybrid against MLP outside
+  Portugal: 15.2% against 10.2%), but not enough to reach the trees.
+
+Light tuning, stated plainly: one architecture (32-dimension character
+embeddings, BiGRU 64 per direction, mean+max pooling, MLP 128-64), Adam 2e-3,
+4 epochs for the RNN variants and 6 for the MLP, CPU only. A tuned network
+might close part of the gap; at these margins it would not overtake the trees
+without a different input.
+
+**Same-name pairs** were not run. Their two names fold to one string, so a
+network reading names has nothing to read; that model is limited by its labels
+(identifier noise in the same-name band, see the model card in `ml/README.md`),
+not by its learner. Clean labels from register facts are its next step.
+
+Run with torch (CPU) in a scratch environment; torch is not in
+`ml/requirements.txt`, since this is an experiment and not a training path.
