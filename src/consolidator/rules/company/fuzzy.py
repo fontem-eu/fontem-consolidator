@@ -628,7 +628,14 @@ def names_far_apart(name_a: str, name_b: str, country: str | None) -> bool:
     written both ways ("Usługi Leśne Mirosław Świszcz" / "Mirosław Świszcz
     Usługi Leśne"), 8 of 60 far pairs sampled on prod (2026-12-20). Nor is
     a "name" that is only a number ("NL005033019B01" for Elsevier B.V.):
-    it says nothing either way."""
+    it says nothing either way. Nor what a notice writes after the legal
+    form (_name_part): an address, a branch, "– Partner konsorcjum" --
+    4,610 pairs --different-only demoted on 2026-12-20 for that alone."""
+    return all(_far(a, b, country) for a, b in (
+        (name_a, name_b), (_name_part(name_a), _name_part(name_b))))
+
+
+def _far(name_a: str, name_b: str, country: str | None) -> bool:
     if same_name(name_a, name_b, country):
         return False
     norm_a, norm_b = _normalise(name_a), _normalise(name_b)

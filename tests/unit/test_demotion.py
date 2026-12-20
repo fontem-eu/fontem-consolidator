@@ -123,3 +123,48 @@ def test_pairs_an_interrupted_run_left_blocked_are_lifted_and_proposed():
     assert log == ["unblock sent", "unblock consumed"]
     decision = execute.await_args.kwargs["decision"]
     assert (decision.source_id, decision.target_id, decision.action) == ("a1", "b1", "flag")
+
+
+class TestRestore:
+    """demotion.restore asserts pairs again through actions.execute, then
+    writes and marks each batch's events as a run does."""
+
+    def _run(self, outcomes, emitted=None):
+        decisions, marked = [], []
+
+        async def _execute(_driver, _database, *, decision, collect=None):
+            decisions.append(decision)
+            outcome = outcomes[len(decisions) - 1]
+            if outcome == "auto_assert":
+                collect.append({"source_id": decision.source_id, "target_id": decision.target_id})
+            return outcome
+
+        async def _emit(rows):
+            return len(rows) if emitted is None else emitted
+
+        async def _mark(_driver, _database, rows):
+            marked.extend(rows)
+            return len(rows)
+
+        spec = demotion.Demotion(rule="fuzzy_name_same_country", reviewer="r", reason="x")
+        pairs = [{"source_id": f"s{i}", "target_id": f"t{i}"} for i in range(len(outcomes))]
+        with patch.object(demotion.actions, "execute", _execute), \
+             patch.object(demotion.eventlog, "emit_assert_same_as_many", _emit), \
+             patch.object(demotion.actions, "mark_asserted", _mark):
+            result = asyncio.run(demotion.restore(
+                None, "neo4j", spec, pairs, confidence=0.97, reason="restored", batch=2))
+        return result, decisions, marked
+
+    def test_pairs_go_through_the_assertion_path_and_are_marked(self):
+        (asserted, proposed), decisions, marked = self._run(["auto_assert", "flag", "auto_assert"])
+        assert (asserted, proposed) == (2, 1)
+        assert {d.action for d in decisions} == {"merge"}
+        assert decisions[0].details == {"restored": "restored"}
+        assert decisions[0].confidence == 0.97
+        assert [m["source_id"] for m in marked] == ["s0", "s2"]
+
+    def test_a_batch_whose_events_did_not_land_marks_nothing_and_stops(self):
+        (asserted, _), decisions, marked = self._run(["auto_assert", "auto_assert", "auto_assert"],
+                                                     emitted=1)
+        assert asserted == 0 and not marked
+        assert len(decisions) == 2
