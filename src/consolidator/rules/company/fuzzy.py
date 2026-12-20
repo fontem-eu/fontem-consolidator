@@ -622,11 +622,30 @@ def renamed_from(entity: dict, linked_names: list[str]) -> str | None:
 def names_far_apart(name_a: str, name_b: str, country: str | None) -> bool:
     """Too far apart for this rule to propose the pair: not the same name
     (legal_forms.same_name in `country`), and below fuzzy_name_threshold
-    once normalised."""
+    once normalised, with the words in either order.
+
+    Word order is no evidence of two firms: Polish sole traders are
+    written both ways ("Usługi Leśne Mirosław Świszcz" / "Mirosław Świszcz
+    Usługi Leśne"), 8 of 60 far pairs sampled on prod (2026-12-20). Nor is
+    a "name" that is only a number ("NL005033019B01" for Elsevier B.V.):
+    it says nothing either way."""
     if same_name(name_a, name_b, country):
         return False
-    sim = JaroWinkler.normalized_similarity(_normalise(name_a), _normalise(name_b))
-    return sim < settings.fuzzy_name_threshold
+    norm_a, norm_b = _normalise(name_a), _normalise(name_b)
+    if _number_like(norm_a) or _number_like(norm_b):
+        return False
+    threshold = settings.fuzzy_name_threshold
+    if JaroWinkler.normalized_similarity(norm_a, norm_b) >= threshold:
+        return False
+    sorted_a, sorted_b = (" ".join(sorted(n.split())) for n in (norm_a, norm_b))
+    return JaroWinkler.normalized_similarity(sorted_a, sorted_b) < threshold
+
+
+def _number_like(norm_name: str) -> bool:
+    """A normalised name that is mostly digits: a VAT or register number
+    standing in for the name."""
+    chars = [ch for ch in norm_name if ch.isalnum()]
+    return bool(chars) and sum(ch.isdigit() for ch in chars) * 2 >= len(chars)
 
 
 async def _mark_renamed(driver, entity: Entity, candidates: list[Candidate]) -> None:

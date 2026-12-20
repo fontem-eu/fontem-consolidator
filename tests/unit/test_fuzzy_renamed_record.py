@@ -18,6 +18,7 @@ from src.consolidator.rules.company.fuzzy import (
     FuzzyNameSameCountry,
     _mark_renamed,
     demotion_reason,
+    names_far_apart,
     renamed_from,
     review_cap,
 )
@@ -131,3 +132,21 @@ async def test_only_the_rules_own_links_are_evidence_of_a_rename():
     session = driver.session.return_value.__aenter__.return_value
     assert session.run.call_args.kwargs["methods"] == ["fuzzy_name_same_country"]
     assert candidate.context["renamed_from"] is None
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Usługi Leśne Mirosław Świszcz", "Mirosław Świszcz Usługi Leśne"),
+    ("Usługi Leśne Wobar Katarzyna Przytuła", "Katarzyna Przytuła Usługi Leśne WOBAR"),
+    ("NL005033019B01", "Elsevier B.V."),
+])
+def test_word_order_and_a_number_for_a_name_are_not_far_apart(a, b):
+    assert not names_far_apart(a, b, "POL")
+
+
+@pytest.mark.parametrize("a,b", [
+    ("BRISTOL MYERS SQUIBB S A", "Astrazeneca Farmacéutica Spain, SA"),
+    ("Stryker Polska Sp. z o.o.", "ProCardia Medical sp. z o.o."),
+    ("SP ZOZ ZESPÓŁ SZPITALI MIEJSKICH", "Siemens Healthcare Sp z.o.o."),
+])
+def test_two_firms_are_far_apart(a, b):
+    assert names_far_apart(a, b, "POL")
