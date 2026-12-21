@@ -22,8 +22,8 @@ NAME_CHARS = 120
 
 
 #: An e-mail address; a number of seven digits or more, whole or in groups,
-#: with the letters a tax number starts or ends with.
-_HIDDEN = re.compile(r"\S+@\S+|\b(?:[A-Z]{1,3}[- ]?)?\d{7,}[A-Z0-9]*\b"
+#: with the letters, of any alphabet, a tax number starts or ends with.
+_HIDDEN = re.compile(r"\S+@\S+|\b(?:[^\W\d_]{1,4}-?)?\d{7,}[^\W_]*\b"
                      r"|\b(?:[A-Z]{2} ?)?\d{2,4}(?:[ .-]\d{2,4}){2,}\b")
 
 

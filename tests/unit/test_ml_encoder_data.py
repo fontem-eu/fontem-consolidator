@@ -33,6 +33,7 @@ class TestPairText:
         ("Aroma Limpa - Limpezas, SA (506645541)", "Aroma Limpa - Limpezas, SA ( )"),
         ("ST. JUDE MEDICAL ESPAÑA, S. A. (A-79658845)", "ST. JUDE MEDICAL ESPAÑA, S. A. ( )"),
         ("Acme Sp. z o.o. NIP 525-272-68-45", "Acme Sp. z o.o. NIP"),
+        ("Екострой ЕООД ЕИК176393176", "Екострой ЕООД"),
         ("M i BM Ekspres OOD, office@example.com", "M i BM Ekspres OOD,"),
         ("Route 66 Bau GmbH 2019", "Route 66 Bau GmbH 2019")])
     def test_numbers_and_addresses_typed_into_a_name_are_taken_out(self, name, read):
