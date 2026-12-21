@@ -51,6 +51,7 @@ from src.consolidator.ml.features import (FEATURES, FEATURES_V2, FEATURES_V4, in
                                           pair_features, pair_features_v4)
 from src.consolidator.ml.model import FORMAT
 from src.consolidator.ml.profile import Profile
+from src.consolidator.rules.company.ml_match import two_companies_by_name
 
 FOLDS = 5
 #: One mislabelled pair set the automatic line for every country (ml/README.md).
@@ -92,8 +93,48 @@ def corrections() -> set[frozenset[str]]:
         return {frozenset(p["numbers"]) for p in json.load(fh)["pairs"]}
 
 
-def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
-    """Feature rows from every source; returns (rows, counts)."""
+def component_folds(raw: list[dict]) -> list[int]:
+    """A fold per pair such that no company is in two: pairs that share a
+    record, directly or through others, go together. Folds by side A alone
+    leave 55% of Portugal's B sides in another fold too, which trees over
+    numbers do not notice and a network that reads names can memorise."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for r in raw:
+        ids = [f"{r['country']}:{i}" for side in (r["a"], r["b"])
+               for i in (side.get("ref") or side["name"], *side.get("member_ids", ()))]
+        for other in ids[1:]:
+            parent[find(other)] = find(ids[0])
+    roots = [find(f"{r['country']}:{r['a'].get('ref') or r['a']['name']}") for r in raw]
+    folds, size = {}, [0] * FOLDS
+    for root, n in sorted(collections.Counter(roots).items(), key=lambda kv: (-kv[1], kv[0])):
+        folds[root] = size.index(min(size))  # the largest first, each to the emptiest fold
+        size[folds[root]] += n
+    return [folds[root] for root in roots]
+
+
+def _held(a: Profile, b: Profile) -> bool:
+    sides = [{"name": p.name, "country": p.country} for p in (a, b)]
+    return two_companies_by_name(*sides) is not None
+
+
+def _row(info: dict, a: Profile, b: Profile, describe, **how) -> dict:
+    text = {"text": describe(a, b)} if describe else {}
+    return {**info, "x": pair_features_v4(a, b), "x1": pair_features(a, b), **text, **how}
+
+
+def load(min_token_set: float, rng: random.Random, *, describe=None,
+         by_component: bool = False) -> tuple[list[dict], dict]:
+    """Feature rows from every source; returns (rows, counts). `describe`
+    adds what it returns for the two profiles as each row's "text";
+    `by_component` folds the pairs by connected records (component_folds)."""
     raw, counts = [], collections.Counter()
     one_firm = corrections()
     for path in args_after("--base"):
@@ -135,7 +176,8 @@ def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
         for r in read_jsonl(path):
             raw.append({**r, "reliable": True})
     rows = []
-    for r in raw:
+    folds = component_folds(raw) if by_component else [None] * len(raw)
+    for r, component in zip(raw, folds):
         a, b = Profile.from_json(r["a"]), Profile.from_json(r["b"])
         if not in_domain_v2(a, b, min_token_set, closest=False):
             counts[("outside_domain", r["label"])] += 1
@@ -143,21 +185,21 @@ def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
         base = {"y": r["label"], "country": r.get("country") or a.country or "?",
                 "source": r.get("source", "?"), "basis": r.get("basis", "?"), "id": r["id"],
                 "reliable": r["reliable"], "vetoed": r.get("vetoed", False),
-                "corrected": r.get("corrected", False),
-                "fold": int(hashlib.sha1(str(r["a"].get("ref", r["id"])).encode()).hexdigest(), 16) % FOLDS}
+                "corrected": r.get("corrected", False), "held": _held(a, b),
+                "round": r.get("round"), "pool": r.get("pool"), "band": r.get("band"),
+                "fold": component if by_component else int(hashlib.sha1(
+                    str(r["a"].get("ref", r["id"])).encode()).hexdigest(), 16) % FOLDS}
+
         both = a.has_context and b.has_context
-        rows.append({**base, "x": pair_features_v4(a, b), "x1": pair_features(a, b),
-                     "masked": False, "regime": "context" if both else "name_only"})
+        rows.append(_row(base, a, b, describe, masked=False, regime="context" if both else "name_only"))
         if both:
             a2, b2 = (a.without_context(), b) if rng.random() < 0.5 else (a, b.without_context())
-            rows.append({**base, "x": pair_features_v4(a2, b2), "x1": pair_features(a2, b2),
-                         "masked": True, "regime": "name_only"})
+            rows.append(_row(base, a2, b2, describe, masked=True, regime="name_only"))
         if MASK_BOTH and (a.has_context or b.has_context):
             # Two register records (GLEIF, a register-only node) carry no
             # contracts at all; without this copy no positive ever looks like that.
             a3, b3 = a.without_context(), b.without_context()
-            rows.append({**base, "x": pair_features_v4(a3, b3), "x1": pair_features(a3, b3),
-                         "masked": True, "regime": "name_only"})
+            rows.append(_row(base, a3, b3, describe, masked=True, regime="name_only"))
         counts[(base["country"], base["basis"], r["label"])] += 1
     return rows, counts
 
@@ -188,11 +230,16 @@ def out_of_fold(rows: list[dict], cols: list[int]) -> np.ndarray:
 
 
 def calibrate(rows: list[dict], s: np.ndarray) -> dict:
+    """Per regime: `candidate` above all but 0.1% of reliable negatives,
+    `auto` above every one the rule could assert. A pair whose names say two
+    companies (ml_match.two_companies_by_name: "X GmbH" / "X GmbH & Co. KG")
+    is only ever proposed, so it does not set the automatic line."""
     th = {}
     for regime in ("context", "name_only"):
-        neg = np.array([v for r, v in zip(rows, s) if r["regime"] == regime and r["y"] == 0
-                        and r["reliable"] and not r["vetoed"]])
-        th[regime] = thresholds(neg)
+        neg = [(v, r["held"]) for r, v in zip(rows, s) if r["regime"] == regime and r["y"] == 0
+               and r["reliable"] and not r["vetoed"]]
+        th[regime] = {**thresholds(np.array([v for v, _ in neg])),
+                      "auto": float(max(v for v, held in neg if not held))}
     return th
 
 
@@ -229,11 +276,12 @@ def by_country(rows: list[dict], s: np.ndarray, th: dict, model_name: str) -> di
         neg = [i for i in idx if rows[i]["y"] == 0 and rows[i]["reliable"] and not rows[i]["vetoed"]]
         if not pos or not neg:
             continue
-        auto = [s[i] > th[rows[i]["regime"]]["auto"] for i in pos]
+        auto = [s[i] > th[rows[i]["regime"]]["auto"] and not rows[i]["held"] for i in pos]
         cand = [s[i] > th[rows[i]["regime"]]["candidate"] for i in pos]
         out[cc] = {"model": model_name, "positives": len(pos), "negatives": len(neg),
                    "found": float(np.mean(cand)), "asserted": float(np.mean(auto)),
-                   "false_assert": int(sum(s[i] > th[rows[i]["regime"]]["auto"] for i in neg)),
+                   "false_assert": int(sum(s[i] > th[rows[i]["regime"]]["auto"]
+                                       and not rows[i]["held"] for i in neg)),
                    "false_propose": int(sum(s[i] > th[rows[i]["regime"]]["candidate"] for i in neg))}
     return out
 

@@ -1,0 +1,96 @@
+"""The text, folds and free labels an encoder is trained on (ml/)."""
+import random
+
+import pytest
+
+from ml import build_label_set, build_name_variants
+from ml.pair_text import pair_text, side_text
+from ml.train_v4 import component_folds
+from src.consolidator.ml.profile import Profile
+
+ZARYS = Profile(
+    name="ZARYS International Group sp. z o.o. sp. k.", country="POL",
+    names=("ZARYS International Group sp. z o.o. sp. k.", "Zarys International Group"),
+    identifiers={"vat": ["PL6481997718"]}, member_ids=("z1", "z2"), members=2,
+    buyers={"b1": 3, "b2": 1}, cpv={"33140000": 4}, nuts={"PL229": 4}, years={"2024": 3, "2021": 1},
+    contracts=4, titles=("Dostawa opatrunków",) * 5, cities=("Zabrze",), partners={"m1": 2})
+MEDICUS = Profile(name="Medicus Sp. z o.o.", country="POL", member_ids=("m1",),
+                  buyers={"b1": 1}, contracts=1, years={"2024": 1})
+
+
+class TestPairText:
+    def test_a_company_reads_name_first_then_what_it_sold(self):
+        assert side_text(ZARYS) == (
+            "ZARYS International Group sp. z o.o. sp. k. | also Zarys International Group"
+            " | seat Zabrze | 4 contracts 2021-2024 | in PL229 | medical equipment/pharma"
+            " | Dostawa opatrunków | Dostawa opatrunków | Dostawa opatrunków")
+
+    def test_official_numbers_and_ids_are_never_shown(self):
+        text = " ".join(pair_text(ZARYS, MEDICUS))
+        assert not any(hidden in text for hidden in ("6481997718", "b1", "z1", "m1"))
+
+    def test_what_the_two_share_is_counted(self):
+        assert pair_text(ZARYS, MEDICUS)[0].startswith(
+            "shared buyers 1 of 1, shared tenders 0, won together 2 | ZARYS")
+
+    def test_a_side_without_contracts_has_nothing_to_compare(self):
+        first, second = pair_text(ZARYS, MEDICUS.without_context())
+        assert first.startswith("no contracts to compare | ZARYS")
+        assert second == "Medicus Sp. z o.o."
+
+
+def _pair(a: str, b: str, country: str = "POL", **side) -> dict:
+    return {"country": country, "a": {"ref": a, "name": a, **side}, "b": {"ref": b, "name": b}}
+
+
+class TestComponentFolds:
+    def test_pairs_joined_through_a_record_share_a_fold(self):
+        chain = [_pair("1", "2"), _pair("3", "2"), _pair("3", "4")]
+        others = [_pair(f"a{i}", f"b{i}") for i in range(12)]
+        folds = component_folds(chain + others)
+        assert len(set(folds[:3])) == 1
+        assert set(folds) == {0, 1, 2, 3, 4}
+
+    def test_a_cluster_member_joins_too(self):
+        folds = component_folds([_pair("1", "2", member_ids=["1", "9"]), _pair("9", "5")]
+                                + [_pair(f"a{i}", f"b{i}") for i in range(8)])
+        assert folds[0] == folds[1]
+
+    def test_the_same_number_in_two_countries_is_two_companies(self):
+        folds = component_folds([_pair("1", "2"), _pair("1", "2", country="DEU")])
+        assert folds[0] != folds[1]
+
+
+@pytest.mark.parametrize("score, band", [
+    (0.0, "0:0.2"), (0.2, "0.2:0.9"), (0.95, None), (1.0, "0.985:1"), (None, None)])
+def test_a_pair_falls_in_the_band_of_its_score(score, band):
+    bands = build_label_set.parse_bands("0:0.2=0.15,0.2:0.9=0.4,0.985:1=0.2")
+    assert build_label_set.band_of(score, bands) == band
+
+
+class TestNameVariants:
+    FIRMS = {"PL1": {"Usługi Leśne Elitelas Sp. z o.o.", "Usługi Leśne Elitelsa Sp. z o.o."},
+             "PL9871": {"Usługi Leśne Dębina Sp. z o.o."}}
+
+    def test_two_names_under_one_number_are_a_match(self):
+        (a, b, va, vb), = build_name_variants.matches(self.FIRMS, random.Random(1))
+        assert {a, b} == self.FIRMS["PL1"] and va == vb == "PL1"
+
+    def test_the_same_name_with_another_form_is_not_drawn(self):
+        firms = {"PL1": {"Elitelas Sp. z o.o.", "„ELITELAS” sp.z o.o."}}
+        assert not build_name_variants.matches(firms, random.Random(1))
+
+    def test_a_number_mistyped_is_no_second_firm(self):
+        firms = {"PL5271011366": {"Biokom Trade Sp. z o.o."},
+                 "PL5271041366": {"Biokom Trade Lab Sp. z o.o."}}
+        assert not build_name_variants.lookalikes(firms, random.Random(1))
+
+    def test_a_consortium_and_a_name_under_two_numbers_are_left_out(self, tmp_path):
+        path = tmp_path / "names.jsonl"
+        path.write_text("\n".join(
+            f'{{"c": "DEU", "v": "{v}", "n": "{n}"}}' for v, n in (
+                ("DE111111111", "Nordbau GmbH"), ("DE222222222", "Nordbau GmbH"),
+                ("DE333333333", "ARGE Nordbau / Suedbau"),
+                ("DE333333333", "Suedbau GmbH"))), encoding="utf-8")
+        firms = build_name_variants.read([str(path)])["DEU"]
+        assert firms == {"DE333333333": {"Suedbau GmbH"}}
