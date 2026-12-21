@@ -36,7 +36,10 @@ HOSTNAME = "pair-encoder-training"
 DISK_AND_DELETION = 0.3
 #: Ubuntu 24.04 (Python 3.12) with a CUDA driver and nothing else.
 PLAIN_IMAGE = re.compile(r"24\.04\.cuda\d+\.\d+")
-SETUP = ("(python3 -m venv /root/v || (apt-get update -q && apt-get install -qy python3-venv "
+#: A fresh machine updates itself at boot and holds apt's lock meanwhile.
+APT = "apt-get -q -o DPkg::Lock::Timeout=900"
+SETUP = ("(cloud-init status --wait || true) >/dev/null 2>&1; "
+         f"(python3 -m venv /root/v || ({APT} update && {APT} install -y python3-venv "
          "&& python3 -m venv /root/v)) >/dev/null && /root/v/bin/pip install -q torch==2.16.0 "
          "transformers==5.27.1 sentencepiece protobuf && /root/v/bin/python -c "
          "'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name())'")
