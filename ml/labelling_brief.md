@@ -1,6 +1,7 @@
 <!-- The brief the company-match v4 hand labels were made with (ml/build_label_set.py dossiers,
      ml/merge_labels.py). Round 1 used it without "Recurring cases"; the 146 round-1 pairs those
-     cases cover were relabelled under this version, round 2 was labelled under it. -->
+     cases cover were relabelled under this version, round 2 was labelled under it. Round 3
+     (2026-12-21, drawn by model score) added the company / partnership case. -->
 
 # Labelling brief: are these two records the same legal entity?
 
@@ -61,6 +62,10 @@ contracts or register facts on one side, nothing that ties or separates them).
   legal forms (S.p.A. / S.r.l., Lda / S.A.) is usually one legal person converted:
   *same, likely*. With different seats, trades or overlapping years as separate
   firms: *different*.
+- **A company and the partnership of its name.** "X GmbH" and "X GmbH & Co. KG",
+  "X Sp. z o.o." and "X Sp. z o.o. Sp. k." / "S.K.A." are two firms as often as one
+  that converted (25 of 35 groups checked against the registers, 2026-12-21).
+  Different numbers shown: *different*. Otherwise *unsure*, however alike the rest.
 - **Placeholders.** Text that names no firm ("SA", "Opdracht is niet gegund",
   "Los 21 Rahmenvereinbarungspartner 3", notice boilerplate) is *different*
   from any real firm; two placeholders are *unsure*.

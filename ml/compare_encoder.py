@@ -40,8 +40,6 @@ def sampling_weights(rows: list[dict]) -> np.ndarray:
 
 def share(hit: np.ndarray, w: np.ndarray, rng: np.random.Generator) -> dict:
     """The weighted share that is hit, with a 95% bootstrap interval."""
-    if not len(hit):
-        return {}
     draws = rng.integers(0, len(hit), (1000, len(hit)))
     values = (hit[draws] * w[draws]).sum(1) / w[draws].sum(1)
     lo, hi = np.quantile(values, [0.025, 0.975])
@@ -59,11 +57,11 @@ def measure(rows: list[dict], s: np.ndarray, w: np.ndarray) -> dict:
                      for r in rows])
     y = np.array([r["y"] for r in rows])
     sure = np.array([r["reliable"] and not r["vetoed"] for r in rows])
-    abroad = np.array([r["country"] != "PRT" for r in rows])
     out: dict = {"lines": lines}
-    for name, where in (("outside_portugal", abroad), ("portugal", ~abroad)):
-        pos, neg = real & where & (y == 1), real & where & (y == 0) & sure
-        rng = np.random.default_rng(0)
+    for name in ("outside_portugal", "portugal"):
+        where = np.array([(r["country"] == "PRT") == (name == "portugal") for r in rows])
+        pos, neg, rng = (real & where & (y == 1), real & where & (y == 0) & sure,
+                         np.random.default_rng(0))
         out[name] = {"matches": int(pos.sum()), "negatives": int(neg.sum()),
                      "auc": float(roc_auc_score(y[real & where], s[real & where])),
                      "found": share(above["candidate"][pos], w[pos], rng),
@@ -71,6 +69,14 @@ def measure(rows: list[dict], s: np.ndarray, w: np.ndarray) -> dict:
                      "false_found": int(above["candidate"][neg].sum()),
                      "false_asserted": int(above["auto"][neg].sum())}
     return out
+
+
+def line(m: dict) -> str:
+    shares = "  ".join(f"{k} {100 * m[k]['share']:.1f}% "
+                       f"({100 * m[k]['low']:.1f}-{100 * m[k]['high']:.1f})"
+                       for k in ("found", "asserted"))
+    return (f"AUC {m['auc']:.4f}  {shares}  false {m['false_found']}/{m['false_asserted']}"
+            f" of {m['negatives']}")
 
 
 def main() -> None:
@@ -97,11 +103,7 @@ def main() -> None:
         json.dump(report, fh, indent=1)
     for name, r in report.items():
         for where in ("outside_portugal", "portugal"):
-            m = r[where]
-            print(f"{name:26} {where:17} AUC {m['auc']:.4f}  "
-                  + "  ".join(f"{k} {100 * m[k]['share']:.1f}% ({100 * m[k]['low']:.1f}-{100 * m[k]['high']:.1f})"
-                              for k in ("found", "asserted"))
-                  + f"  false {m['false_found']}/{m['false_asserted']} of {m['negatives']}")
+            print(f"{name:26} {where:17} {line(r[where])}")
 
 
 if __name__ == "__main__":
