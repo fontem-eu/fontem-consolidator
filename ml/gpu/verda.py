@@ -75,7 +75,7 @@ class Verda:
     def delete(self, machine: dict) -> None:
         volumes = [v for v in (machine.get("os_volume_id"), *(machine.get("volume_ids") or []))
                    if v]
-        self.call("PUT", "/instances/action", {
+        self.call("PUT", "/instances", {
             "action": "delete", "id": machine["id"], "volume_ids": sorted(set(volumes)),
             "delete_permanently": True})
 
@@ -164,18 +164,23 @@ def run(api: Verda, opts) -> None:
                 "ssh_key_ids": [key_id], "contract": "PAY_AS_YOU_GO",
                 "os_volume": {"name": HOSTNAME, "size": 100}})
             print(f"{kind} in {place}: {machine}", flush=True)
+            # This machine, by its id: one left by an earlier run has the same name.
             up = wait_for("the machine to start", lambda: next(
-                (m for m in api.machines() if m["status"] == "running" and m.get("ip")), None),
+                (m for m in api.machines()
+                 if m["id"] == machine and m["status"] == "running" and m.get("ip")), None),
                 start + 1200)
             train(up["ip"], key, opts, start + 3600 * hours)
         finally:
-            sweep(api)
-            api.call("DELETE", f"/ssh-keys/{key_id}")
-            print(f"rented for {(time.time() - start) / 3600:.2f} h", flush=True)
+            try:
+                sweep(api)
+            finally:
+                api.call("DELETE", f"/ssh-keys/{key_id}")
+                print(f"rented for {(time.time() - start) / 3600:.2f} h", flush=True)
 
 
 def sweep(api: Verda) -> None:
-    """Delete this script's machines, and look until they are gone."""
+    """Delete this script's machines, and look until they are gone: Verda
+    answers a delete it does not carry out (an old path) without an error."""
     for _ in range(20):
         left = [m for m in api.machines()
                 if m["status"] not in ("deleting", "deleted", "discontinued")]
