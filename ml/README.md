@@ -441,6 +441,45 @@ MINIO_ENDPOINT=... python -m ml.publish 4 ml/releases/company-match-v4.json \
     base-pt-pooled-v4.jsonl.gz hand-labels-v4.jsonl.gz
 ```
 
+## Label corrections and recalibration (2026-12-21)
+
+The automatic line (FP0) is the score of the highest reliable negative, so one
+wrong label moves it for every country. It did: the top negative was "Leaseplan
+Portugal, Lda." / "Lease Plan Portugal, Lda", labelled two companies by NIF. The
+second NIF is a surveying firm's (its 2012-2014 BASE contracts are cartography);
+BASE writes it beside Lease Plan's name on two car leases.
+
+The 66 highest-scoring Portuguese negatives (130 NIFs) were checked against VIES
+and every BASE contract under each number. `label_corrections.json` holds the
+nine that are conclusively one firm, with the reason: an unrelated holder of the
+number, or an invalid number at most 3 digits off with the same name and no buyer
+of its own. An invalid number alone corrects nothing (closed firms are invalid
+too), nor does a number held by a company of the same group.
+
+`python -m ml.train_v4 --recalibrate` keeps the shipped trees and redraws the
+lines on the corrected labels (out of fold, found / asserted):
+
+| | outside Portugal | Portugal | false among reliable negatives |
+|---|---|---|---|
+| before | 21.4% / 3.1% | 58.2% / 14.1% | 0 asserted, 20 proposed of 21,193 |
+| **recalibrated** | **23.8% / 6.8%** | **62.0% / 30.4%** | 0 asserted, 20 proposed of 21,176 |
+
+A full retrain on the corrected labels asserted as much (7.1% / 28.3%) and found
+less (18.9% / 56.7%), and the check below was made on the shipped trees' scores,
+so the trees stay.
+
+**Checked on prod's own pairs.** 471 random pairs prod proposed in the week to
+2026-12-21 and would assert at the new line were read one by one (names, places,
+numbers; one reader, not blind). About 5% of the first 150 were two companies: a
+company and the partnership it runs, or a consortium and a member. The rule now
+proposes such pairs instead (`two_companies_by_name`), and the place guard
+already did for namesakes in different towns. With all three, 419 of the 471
+would be asserted and 2 of those are wrong (0.5%; 95% interval 0.06-1.7%).
+
+The line still rests on one pair (the next highest negative). Redrawing the
+negatives at random moves Portugal's asserted share between 14% and 34%, so read
+it as an order of magnitude.
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to

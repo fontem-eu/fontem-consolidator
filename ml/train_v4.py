@@ -3,6 +3,7 @@
 usage: python -m ml.train_v4 OUT_MODEL.json GOLDEN.json REPORT.json \\
            --base BASE.jsonl.gz [...] --labels LABELLED.jsonl.gz --auto AUTO.jsonl.gz \\
            --synthetic SPLIT.jsonl.gz [--select] [--domain 80]
+       python -m ml.train_v4 --recalibrate SHIPPED.json OUT.json --base ... --labels ...
 
 Rows (every side a pooled SAME_AS cluster profile with the wide context):
 - base: BASE Portugal pairs labelled by NIF;
@@ -35,6 +36,7 @@ import json
 import math
 import random
 import sys
+from pathlib import Path
 
 import numpy as np
 import sklearn
@@ -51,6 +53,8 @@ from src.consolidator.ml.model import FORMAT
 from src.consolidator.ml.profile import Profile
 
 FOLDS = 5
+#: One mislabelled pair set the automatic line for every country (ml/README.md).
+CORRECTIONS = Path(__file__).with_name("label_corrections.json")
 TRAIN_ONLY = {"synthetic"}
 # A search can return one generic record ("B&V", "UAB") against dozens of
 # others; past this many labelled pairs a record would outweigh its country.
@@ -82,13 +86,23 @@ def read_jsonl(path: str):
             yield json.loads(line)
 
 
+def corrections() -> set[frozenset[str]]:
+    """Pairs of NIFs labelled two companies that are one (label_corrections.json)."""
+    with open(CORRECTIONS, encoding="utf-8") as fh:
+        return {frozenset(p["numbers"]) for p in json.load(fh)["pairs"]}
+
+
 def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
     """Feature rows from every source; returns (rows, counts)."""
     raw, counts = [], collections.Counter()
+    one_firm = corrections()
     for path in args_after("--base"):
         for r in read_jsonl(path):
             if r.get("pooling") == "single":
                 continue  # the pooled file's single-node pairs repeat the base file's
+            if r["label"] == 0 and frozenset((str(r["a"].get("ref")), str(r["b"].get("ref")))) in one_firm:
+                counts["label_corrected"] += 1
+                r = {**r, "label": 1, "corrected": True}
             raw.append({**r, "country": "PRT", "reliable": True})
     per_record: collections.Counter = collections.Counter()
     for path in args_after("--labels"):  # ml/merge_labels.py: pairs with their final verdict
@@ -129,6 +143,7 @@ def load(min_token_set: float, rng: random.Random) -> tuple[list[dict], dict]:
         base = {"y": r["label"], "country": r.get("country") or a.country or "?",
                 "source": r.get("source", "?"), "basis": r.get("basis", "?"), "id": r["id"],
                 "reliable": r["reliable"], "vetoed": r.get("vetoed", False),
+                "corrected": r.get("corrected", False),
                 "fold": int(hashlib.sha1(str(r["a"].get("ref", r["id"])).encode()).hexdigest(), 16) % FOLDS}
         both = a.has_context and b.has_context
         rows.append({**base, "x": pair_features_v4(a, b), "x1": pair_features(a, b),
@@ -181,6 +196,28 @@ def calibrate(rows: list[dict], s: np.ndarray) -> dict:
     return th
 
 
+def recalibrate(model_path: str, out_path: str) -> None:
+    """New thresholds for a shipped model, its trees unchanged: out-of-fold
+    scores from the labels it was trained on, the lines drawn with the
+    corrected ones (label_corrections.json). What was validated on scores
+    the shipped trees gave stays valid."""
+    with open(model_path, encoding="utf-8") as fh:
+        model = json.load(fh)
+    rows, _ = load(model["domain"]["min_token_set"], random.Random(83))
+    cols = [FEATURES_V4.index(f) for f in model["features"]]
+    trained_on = [{**r, "y": 0} if r["corrected"] else r for r in rows]
+    s = out_of_fold(trained_on, cols)
+    before, model["thresholds"] = model["thresholds"], calibrate(rows, s)
+    real = [i for i, r in enumerate(rows) if not r["masked"] and r["basis"] not in TRAIN_ONLY]
+    model["metrics"] = {"auc": float(roc_auc_score([rows[i]["y"] for i in real], s[real])),
+                        "per_country": by_country(rows, s, model["thresholds"], "v4")}
+    model["training"]["recalibrated"] = {"label_corrections": sha256(str(CORRECTIONS)),
+                                         "thresholds_before": before}
+    with open(out_path, "w", encoding="utf-8") as fh:
+        json.dump(model, fh, separators=(",", ":"))
+    print(json.dumps({"before": before, "after": model["thresholds"]}, indent=1))
+
+
 def by_country(rows: list[dict], s: np.ndarray, th: dict, model_name: str) -> dict:
     """Per country, real pairs only: found (above candidate), asserted (above auto),
     false assertions and proposals among reliable negatives."""
@@ -230,6 +267,9 @@ def select(rows: list[dict], cols: list[int]) -> list[int]:
 
 
 def main() -> None:
+    if "--recalibrate" in sys.argv:
+        recalibrate(*args_after("--recalibrate"))
+        return
     model_out, golden_out, report_out = sys.argv[1:4]
     min_ts = float(args_after("--domain")[0]) if "--domain" in sys.argv else 80.0
     rng = random.Random(83)
@@ -261,7 +301,8 @@ def main() -> None:
                      "rows": len(rows), "folds": FOLDS, "scikit_learn": sklearn.__version__,
                      "params": PARAMS, "candidate_fpr": CANDIDATE_FPR, "pooling": True,
                      "spelling": "own", "calibration": "joint", "country_weight_alpha": ALPHA,
-                     "max_labels_per_record": MAX_PER_RECORD},
+                     "max_labels_per_record": MAX_PER_RECORD,
+                     "label_corrections": sha256(str(CORRECTIONS))},
         "metrics": {"auc": report["auc"], "per_country": report["per_country"]["v4"]},
     }
     with open(model_out, "w", encoding="utf-8") as fh:

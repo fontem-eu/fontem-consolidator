@@ -29,6 +29,7 @@ Off unless settings.ml_match_enabled: prod renders this chart from main.
 """
 
 from src.config import settings
+from src.consolidator.joint_bids import looks_like_consortium
 from src.consolidator.ml import model as ml_model
 from src.consolidator.ml.cluster import cluster_conflict, load_cluster_profiles
 from src.consolidator.ml.context import load_wide_profiles
@@ -38,6 +39,7 @@ from src.consolidator.ml.features import (FEATURES_V4, in_domain_v2, pair_featur
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 from src.consolidator.rules.company.fuzzy import _lucene_sanitize
+from src.consolidator.rules.company.legal_forms import name_words
 from src.consolidator.rules.conflict import find_conflict
 
 
@@ -70,6 +72,23 @@ def _featurize(model: ml_model.TreeModel, closest: bool):
         cols = [FEATURES_V4.index(f) for f in model.features]
         return lambda a, b: _pick(pair_features_v4(a, b), cols)
     return lambda a, b: pair_features_v2(a, b, closest)
+
+
+def two_companies_by_name(a: dict, b: dict) -> str | None:
+    """Why two names, however alike, may be two legal persons; None when
+    nothing in them says so. Such a pair is proposed, never asserted.
+
+    - "legal_forms_differ": both state a form and not the same one. "Proplasma
+      Sp. z o.o." runs "Proplasma Sp. z o.o. Sp. K.".
+    - "joint_bid": a side names a consortium, which is none of its members and
+      may list others the next time.
+    """
+    forms = [name_words(n.get("name") or "", a.get("country"))[1] for n in (a, b)]
+    if forms[0] and forms[1] and forms[0] != forms[1]:
+        return "legal_forms_differ"
+    if looks_like_consortium(a) or looks_like_consortium(b):
+        return "joint_bid"
+    return None
 
 
 def _pick(values: list[float], cols: list[int]) -> list[float]:
@@ -229,8 +248,11 @@ class MlCompanyMatch(Rule):
             details["skipped"] = "cluster_id_conflict"
             details["conflicting_property"] = candidate.context["ml_cluster_conflict"]
         elif p > th.auto:
-            action = "merge"
+            doubt = two_companies_by_name(entity.properties, candidate.entity.properties)
+            action = "flag" if doubt else "merge"
             details["ml_threshold"] = th.auto
+            if doubt:
+                details["held_for_review"] = doubt
         elif p > th.candidate:
             action = "flag"
             details["ml_threshold"] = th.candidate

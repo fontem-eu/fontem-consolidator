@@ -157,11 +157,18 @@ on the shipped footing. Reading it:
 - **The names do add something to a network** (hybrid against MLP outside
   Portugal: 15.2% against 10.2%), but not enough to reach the trees.
 
-Light tuning, stated plainly: one architecture (32-dimension character
-embeddings, BiGRU 64 per direction, mean+max pooling, MLP 128-64), Adam 2e-3,
-4 epochs for the RNN variants and 6 for the MLP, CPU only. A tuned network
-might close part of the gap; at these margins it would not overtake the trees
-without a different input.
+**What this does not settle.** The networks were small and briefly trained: the
+hybrid has 132,385 parameters (42,528 of them read the names: 32-dimension
+character embeddings, a BiGRU of 64 per direction, mean+max pooling, then an MLP
+128-64), Adam 2e-3, 4 passes over the data (6 for the MLP), about five minutes a
+fold on two CPU cores. They learnt from scratch on 31,229 pairs, 3,151 of them
+from outside Portugal. This says a small network from scratch does not beat the
+trees here. It says nothing about a larger or a pretrained one: a multilingual
+transformer fine-tuned on both records as text is the fair next test.
+
+The asserted column also hangs on very few pairs: outside Portugal 3.1% is 22 of
+705, and the line for every model was set by one mislabelled Portuguese pair
+(see "Label corrections" in `ml/README.md`).
 
 **Same-name pairs** were not run. Their two names fold to one string, so a
 network reading names has nothing to read; that model is limited by its labels
