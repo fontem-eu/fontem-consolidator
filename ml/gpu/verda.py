@@ -10,7 +10,8 @@ Each NAME="FILE ..." is one run of train_encoder.py on that file, in order; its
 scores land in DIR/NAME/oof.json as soon as it ends. On demand, never spot: a run is not lost
 to somebody's higher bid. The machine and its disk are deleted for good
 however the script ends, and at the latest when --budget would be spent at its
-hourly price; `sweep` is for a script that was killed. A machine costs until it is deleted, stopped or not.
+hourly price; `sweep` is for a script that was killed. A machine costs until it
+is deleted, stopped or not.
 
 The credentials are Verda's cloud API ones (console, Credentials, Cloud API),
 not an inference key. The machine gets the pairs file and the trainer, and no
@@ -72,7 +73,8 @@ class Verda:
         return [m for m in self.call("GET", "/instances") if m["hostname"] == HOSTNAME]
 
     def delete(self, machine: dict) -> None:
-        volumes = [v for v in (machine.get("os_volume_id"), *(machine.get("volume_ids") or [])) if v]
+        volumes = [v for v in (machine.get("os_volume_id"), *(machine.get("volume_ids") or []))
+                   if v]
         self.call("PUT", "/instances/action", {
             "action": "delete", "id": machine["id"], "volume_ids": sorted(set(volumes)),
             "delete_permanently": True})
