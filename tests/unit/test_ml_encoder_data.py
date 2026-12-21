@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from ml import build_label_set, build_name_variants
+from ml import build_label_set, build_name_variants, nif_holders
 from ml.pair_text import pair_text, side_text
 from ml.train_v4 import component_folds
 from src.consolidator.ml.profile import Profile
@@ -94,3 +94,33 @@ class TestNameVariants:
                 ("DE333333333", "Suedbau GmbH"))), encoding="utf-8")
         firms = build_name_variants.read([str(path)])["DEU"]
         assert firms == {"DE333333333": {"Suedbau GmbH"}}
+
+
+class TestNifHolders:
+    """Pairs from BASE, holders as VIES gives them (2026-12-21)."""
+    HOLDERS = {
+        "1": "JUVEX V - EQUIPAMENTOS E SERVIÇOS LDA",
+        "2": "JUVEX IV - EQUIPAMENTOS E SERVIÇOS LDA",
+        "3": "FERREIRA & SOUSA LDA", "4": "FERREIRA & SOUSA LDA",
+        "5": "LABORATORIO NACIONAL ENGENHARIA CIVIL",
+        "6": "ASSOCIAÇÃO DOS TRABALHADORES DO LABORATORIO NACIONAL DE ENGENHARIA CIVIL",
+        "7": "RED HAT PORTUGAL UNIPESSOAL LDA", "8": "ALTRONIX SISTEMAS ELECTRONICOS LDA"}
+
+    @pytest.mark.parametrize("a, b, shown", [
+        (("1", "Juvex V - Equipamentos e serviços Lda"), ("2", "JUVEX IV - EQUIPAMENTOS, LDA"), True),
+        (("3", "Ferreira & Sousa, Lda."), ("4", "Ferreira & Sousa, Ld.ª"), True),
+        (("5", "Laboratório Nacional de Engenharia Civil, I.P."),
+         ("6", "Laboratório Nacional de Engenharia Civil"), False),  # the staff association's number
+        (("7", "Altronix"), ("8", "ALTRONIX SISTEMAS ELECTRÓNICOS, LDA"), False),
+        (("8", "Altronix"), ("9", "Altronix, Lda"), False),  # 9 is no valid number
+    ])
+    def test_two_firms_only_when_each_number_is_the_named_firms(self, a, b, shown):
+        sides = [{"ref": ref, "name": name} for ref, name in (a, b)]
+        assert nif_holders.two_firms(*sides, self.HOLDERS) is shown
+
+    def test_an_invalid_number_or_a_withheld_name_holds_nothing(self, tmp_path):
+        path = tmp_path / "vies.jsonl"
+        path.write_text('{"nif": "1", "valid": true, "name": "NOS COMUNICAÇÕES S A"}\n'
+                        '{"nif": "2", "valid": false, "name": "---"}\n'
+                        '{"nif": "3", "valid": true, "name": "---"}\n', encoding="utf-8")
+        assert nif_holders.read(str(path)) == {"1": "NOS COMUNICAÇÕES S A"}

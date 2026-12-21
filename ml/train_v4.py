@@ -44,6 +44,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import roc_auc_score
 
+from ml import nif_holders
 from ml.build_label_set import ID_METHODS
 from ml.train import CANDIDATE_FPR, PARAMS, export_trees, sha256, thresholds
 from src.consolidator.ml import model as ml_model
@@ -137,6 +138,7 @@ def load(min_token_set: float, rng: random.Random, *, describe=None,
     `by_component` folds the pairs by connected records (component_folds)."""
     raw, counts = [], collections.Counter()
     one_firm = corrections()
+    holders = nif_holders.read(args_after("--holders")[0]) if "--holders" in sys.argv else None
     for path in args_after("--base"):
         for r in read_jsonl(path):
             if r.get("pooling") == "single":
@@ -144,6 +146,10 @@ def load(min_token_set: float, rng: random.Random, *, describe=None,
             if r["label"] == 0 and frozenset((str(r["a"].get("ref")), str(r["b"].get("ref")))) in one_firm:
                 counts["label_corrected"] += 1
                 r = {**r, "label": 1, "corrected": True}
+            elif holders is not None and r["label"] == 0 and not nif_holders.two_firms(
+                    r["a"], r["b"], holders):
+                counts["not_shown_to_be_two_firms"] += 1
+                continue
             raw.append({**r, "country": "PRT", "reliable": True})
     per_record: collections.Counter = collections.Counter()
     for path in args_after("--labels"):  # ml/merge_labels.py: pairs with their final verdict
