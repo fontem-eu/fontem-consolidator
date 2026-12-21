@@ -73,7 +73,8 @@ class Verda:
 
 def offers(api: Verda, wanted: list[str], max_price: float) -> list[tuple[str, str]]:
     """(instance type, location) in the order wanted, in stock and within the price."""
-    price = {t["instance_type"]: float(t["price_per_hour"]) for t in api.call("GET", "/instance-types")}
+    price = {t["instance_type"]: float(t["price_per_hour"])
+             for t in api.call("GET", "/instance-types")}
     stock = api.call("GET", "/instance-availability")
     return [(kind, place["location_code"]) for kind in wanted for place in stock
             if kind in place["availabilities"] and price[kind] <= max_price]
@@ -165,7 +166,8 @@ def run(api: Verda, opts) -> None:
 def sweep(api: Verda) -> None:
     """Delete this script's machines, and look until they are gone."""
     for _ in range(20):
-        left = [m for m in api.machines() if m["status"] not in ("deleting", "deleted", "discontinued")]
+        left = [m for m in api.machines()
+                if m["status"] not in ("deleting", "deleted", "discontinued")]
         if not left:
             print("no machine left", flush=True)
             return

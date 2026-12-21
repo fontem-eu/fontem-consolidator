@@ -50,7 +50,8 @@ def read(paths: list[str]) -> dict[str, dict[str, set[str]]]:
             for line in fh:
                 r = json.loads(line)
                 name = " ".join((r["n"] or "").split())
-                if not 4 <= len(name) <= 150 or not real_vat(r["v"]) or looks_like_consortium({"name": name}):
+                if (not 4 <= len(name) <= 150 or not real_vat(r["v"])
+                        or looks_like_consortium({"name": name})):
                     continue
                 names[r["c"]][r["v"]].add(name)
                 holders[(r["c"], parse(name)[0])].add(r["v"])
@@ -71,17 +72,20 @@ def matches(firms: dict[str, set[str]], rng: random.Random) -> list[tuple]:
     return out
 
 
-def lookalikes(firms: dict[str, set[str]], rng: random.Random) -> list[tuple]:
-    by_word = collections.defaultdict(set)
+def _by_word(firms: dict[str, set[str]]) -> list[list[tuple[str, str]]]:
+    """(number, name) of the firms sharing each word that few share."""
+    groups = collections.defaultdict(set)
     for vat, names in firms.items():
         for name in names:
             for word in parse(name)[1]:
-                by_word[word].add((vat, name))
+                groups[word].add((vat, name))
+    return [sorted(g) for _, g in sorted(groups.items()) if len(g) <= MAX_SHARING_A_WORD]
+
+
+def lookalikes(firms: dict[str, set[str]], rng: random.Random) -> list[tuple]:
     found, uses = {}, collections.Counter()
-    for _, group in sorted(by_word.items()):
-        if len(group) > MAX_SHARING_A_WORD:
-            continue
-        for (va, a), (vb, b) in itertools.combinations(sorted(group), 2):
+    for group in _by_word(firms):
+        for (va, a), (vb, b) in itertools.combinations(group, 2):
             if va != vb and Levenshtein.distance(va, vb) > 2 and in_domain(a, b):
                 found[frozenset((va, vb))] = (a, b, va, vb)
     pairs = [found[k] for k in sorted(found, key=sorted)]
