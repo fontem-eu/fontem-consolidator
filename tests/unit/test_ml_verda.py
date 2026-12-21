@@ -34,6 +34,13 @@ def test_only_machines_in_stock_and_within_the_price_are_offered():
     assert verda.offers(FakeVerda(), ["B", "A"], max_price=2.0) == [("A", "FIN-02", 1.7)]
 
 
+def test_the_runs_follow_the_options():
+    opts = verda.arguments(["run", "--data", "p.gz", "--out", "d", "--budget", "6",
+                            "a=p.gz --model m --epochs 3", "b=p.gz --model n"])
+    assert (opts.command, opts.budget) == ("run", 6)
+    assert opts.runs == ["a=p.gz --model m --epochs 3", "b=p.gz --model n"]
+
+
 def test_the_newest_plain_cuda_image_is_taken():
     api = FakeVerda()
     api.call = lambda *_: [{"image_type": n} for n in (

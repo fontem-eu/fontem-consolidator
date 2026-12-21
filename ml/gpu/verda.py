@@ -190,7 +190,8 @@ def sweep(api: Verda) -> None:
     raise SystemExit("A MACHINE IS STILL RUNNING AND COSTS MONEY: delete it in Verda's console")
 
 
-def main() -> None:
+def arguments(argv: list[str]) -> argparse.Namespace:
+    """The command line, runs after the options as in the usage above."""
     p = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     p.add_argument("command", choices=["run", "sweep"])
     p.add_argument("--data")
@@ -199,7 +200,11 @@ def main() -> None:
     p.add_argument("--budget", type=float, default=6, help="the most this rental may cost")
     p.add_argument("--max-price", type=float, default=2.0)
     p.add_argument("runs", nargs="*")
-    opts = p.parse_args()
+    return p.parse_intermixed_args(argv)
+
+
+def main() -> None:
+    opts = arguments(sys.argv[1:])
     api = Verda(os.environ["VERDA_CLIENT_ID"], os.environ["VERDA_CLIENT_SECRET"])
     if opts.command == "sweep":
         sweep(api)
