@@ -4,8 +4,8 @@
   "files": [
     {
       "file": "company_match_v4.json",
-      "sha256": "818063f8ddbb8016e4e2b6c67d110793d619568f338683dd0b7f24eca141d41b",
-      "bytes": 533923,
+      "sha256": "9ad85cecd8f5a538bd35d6c1eaf7c0b5ab85fd988018aa0f2aa3b917e06b6d4e",
+      "bytes": 534317,
       "object": "s3://ml-datasets/company-match/v4/company_match_v4.json"
     },
     {

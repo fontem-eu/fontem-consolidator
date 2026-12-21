@@ -1,0 +1,73 @@
+{
+ "about": [
+  "Portuguese training pairs labelled 'different' by tax number (NIF) that are one firm under a mistyped or somebody else's number.",
+  "Checked 2026-12-21 on the highest-scoring 'different' pairs (66 Portuguese ones, 130 numbers) against VIES and every BASE contract under each number.",
+  "Corrected only when conclusive: another, unrelated holder of the number; or an invalid number at most 3 digits off, the same firm name, and no buyer the right number does not have.",
+  "Left as they were: an invalid number alone (closed firms are invalid too) and a number held by a company of the same group (SATA, Johnson & Johnson / Cilag), where the name may be what was mistyped."
+ ],
+ "pairs": [
+  {
+   "numbers": [
+    "502167610",
+    "508343658"
+   ],
+   "why": "508343658 is a surveying firm's: its 2012-2014 BASE contracts are cartography and topography. BASE writes it beside Lease Plan's name on two car leases (2049412 in 2016, 11589804 in 2025), so this pair is Lease Plan against itself"
+  },
+  {
+   "numbers": [
+    "500038813",
+    "506614913"
+   ],
+   "why": "VIES: 506614913 is MUNICIPIO DE VILA FRANCA DE XIRA, the buyer, which wrote its own number as the supplier's"
+  },
+  {
+   "numbers": [
+    "510388760",
+    "513038876"
+   ],
+   "why": "VIES: 510388760 is FREITAS & CORREIA - ASSISTENCIA E MANUTENÇÃO LDA, an unrelated firm, on a contract naming Inovemed"
+  },
+  {
+   "numbers": [
+    "500150370",
+    "500153370"
+   ],
+   "why": "500150370 is not a valid number in VIES and is 1 digit(s) off 500153370; same firm name; every buyer it has in BASE (2) also buys from 500153370"
+  },
+  {
+   "numbers": [
+    "500134960",
+    "500137960"
+   ],
+   "why": "500137960 is not a valid number in VIES and is 1 digit(s) off 500134960; same firm name; every buyer it has in BASE (4) also buys from 500134960"
+  },
+  {
+   "numbers": [
+    "504227459",
+    "504887459"
+   ],
+   "why": "504227459 is not a valid number in VIES and is 2 digit(s) off 504887459; same firm name; every buyer it has in BASE (2) also buys from 504887459"
+  },
+  {
+   "numbers": [
+    "513246290",
+    "513746790"
+   ],
+   "why": "513746790 is not a valid number in VIES and is 2 digit(s) off 513246290; same firm name; every buyer it has in BASE (1) also buys from 513246290"
+  },
+  {
+   "numbers": [
+    "501524177",
+    "501524711"
+   ],
+   "why": "501524711 is not a valid number in VIES and is 3 digit(s) off 501524177; same firm name; every buyer it has in BASE (2) also buys from 501524177"
+  },
+  {
+   "numbers": [
+    "500239819",
+    "500239983"
+   ],
+   "why": "500239983 is not a valid number in VIES and is 3 digit(s) off 500239819; same firm name; every buyer it has in BASE (2) also buys from 500239819"
+  }
+ ]
+}
