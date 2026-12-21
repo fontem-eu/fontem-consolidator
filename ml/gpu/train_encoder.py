@@ -50,12 +50,15 @@ class Encoder:
         self.model = AutoModelForSequenceClassification.from_pretrained(
             opts.model, num_labels=1, dtype=torch.float32).to(self.device)
 
-    def logits(self, rows: list[dict], swap: list[bool]) -> torch.Tensor:
+    def logits(self, rows: list[dict], swap: list[bool], *, exact: bool = False) -> torch.Tensor:
+        """Half precision is enough to learn by. A score is `exact`: bfloat16
+        steps by 1/16 between 4 and 8, so the pairs the lines are drawn among
+        would tie."""
         first = [r["b"] if s else r["a"] for r, s in zip(rows, swap)]
         second = [r["a"] if s else r["b"] for r, s in zip(rows, swap)]
         x = self.tokenizer(first, second, truncation="longest_first", max_length=self.opts.max_len,
                            padding=True, return_tensors="pt").to(self.device)
-        with torch.autocast(self.device, dtype=torch.bfloat16):
+        with torch.autocast(self.device, dtype=torch.bfloat16, enabled=not exact):
             return self.model(**x).logits.squeeze(-1).float()
 
     def fit(self, rows: list[dict]) -> None:
@@ -87,7 +90,7 @@ class Encoder:
         self.model.eval()
         out = {}
         for batch in batches(rows, self.opts.batch * 4, None):
-            ways = [self.logits(batch, [swap] * len(batch)) for swap in (False, True)]
+            ways = [self.logits(batch, [swap] * len(batch), exact=True) for swap in (False, True)]
             mean = ((ways[0] + ways[1]) / 2).tolist()
             out.update({r["i"]: round(v, 5) for r, v in zip(batch, mean)})
         return out
