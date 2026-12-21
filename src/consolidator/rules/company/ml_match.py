@@ -28,6 +28,8 @@ Out of the model's domain, it abstains:
 Off unless settings.ml_match_enabled: prod renders this chart from main.
 """
 
+import re
+
 from src.config import settings
 from src.consolidator.joint_bids import looks_like_consortium
 from src.consolidator.ml import model as ml_model
@@ -38,7 +40,7 @@ from src.consolidator.ml.features import (FEATURES_V4, in_domain_v2, pair_featur
                                           token_set)
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
-from src.consolidator.rules.company.fuzzy import _lucene_sanitize
+from src.consolidator.rules.company.fuzzy import _lucene_sanitize, _numbers_agree
 from src.consolidator.rules.company.legal_forms import name_words
 from src.consolidator.rules.conflict import find_conflict
 
@@ -82,13 +84,30 @@ def two_companies_by_name(a: dict, b: dict) -> str | None:
       Sp. z o.o." runs "Proplasma Sp. z o.o. Sp. K.".
     - "joint_bid": a side names a consortium, which is none of its members and
       may list others the next time.
+    - "numbers_differ": both names carry numbers, and not the same ones:
+      sister companies ("Juvex III" / "Juvex IV"), schools, hospitals, lots.
+      The lines of the 2026-12-21 retraining were drawn by such pairs.
     """
     forms = [name_words(n.get("name") or "", a.get("country"))[1] for n in (a, b)]
     if forms[0] and forms[1] and forms[0] != forms[1]:
         return "legal_forms_differ"
     if looks_like_consortium(a) or looks_like_consortium(b):
         return "joint_bid"
+    names = [n.get("name") or "" for n in (a, b)]
+    numerals = [_roman(n) for n in names]
+    if not _numbers_agree(*names) or all(numerals) and numerals[0] != numerals[1]:
+        return "numbers_differ"
     return None
+
+
+#: II to XX written out: sister companies number themselves so ("Juvex IV",
+#: "Meeting Point V"). A lone I is a word in too many languages to count.
+#: Not in fuzzy._numbers: the model's features read that.
+_ROMAN = re.compile(r"(?<![\w.])(?=[IVX]{2,}\b|[VX]\b)(X{0,2}(?:IX|IV|V?I{0,3}))(?![\w.-])")
+
+
+def _roman(name: str) -> frozenset[str]:
+    return frozenset(m for m in _ROMAN.findall(name) if m)
 
 
 def _pick(values: list[float], cols: list[int]) -> list[float]:
