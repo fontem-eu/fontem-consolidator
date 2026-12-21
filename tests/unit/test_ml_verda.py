@@ -31,7 +31,14 @@ def _machine(name, hostname=verda.HOSTNAME):
 
 
 def test_only_machines_in_stock_and_within_the_price_are_offered():
-    assert verda.offers(FakeVerda(), ["B", "A"], max_price=2.0) == [("A", "FIN-02")]
+    assert verda.offers(FakeVerda(), ["B", "A"], max_price=2.0) == [("A", "FIN-02", 1.7)]
+
+
+def test_the_newest_plain_cuda_image_is_taken():
+    api = FakeVerda()
+    api.call = lambda *_: [{"image_type": n} for n in (
+        "26.04.cuda13.4", "24.04.cuda13.4.docker", "24.04.cuda13.0", "24.04.cuda13.4", "24.04")]
+    assert verda.image_for(api, "A") == "24.04.cuda13.4"
 
 
 def test_sweep_deletes_this_scripts_machines_with_their_disks_and_no_other(monkeypatch):
@@ -54,7 +61,7 @@ def test_a_failed_training_still_deletes_the_machine(monkeypatch, tmp_path):
     def broken(*_):
         raise RuntimeError("the machine has no working GPU")
     monkeypatch.setattr(verda, "train", broken)
-    opts = type("Opts", (), {"out": tmp_path, "type": "A", "max_price": 2.0, "max_hours": 1})
+    opts = type("Opts", (), {"out": tmp_path, "type": "A", "max_price": 2.0, "budget": 2})
     with pytest.raises(RuntimeError):
         verda.run(api, opts)
     assert not api.left
