@@ -4,9 +4,12 @@ What the trees get as numbers (ml/features.py) and what they cannot see: the
 words of the names and of what each company sold. Identifiers are left out --
 the rule checks them before any model is asked, and a model shown them would
 learn to compare digits. So are ids of buyers and partners, which mean nothing
-to a reader; how many the two share is said instead.
+to a reader; how many the two share is said instead. Buyers also type numbers
+and e-mail addresses into the name itself ("Aroma Limpa, SA (506645541)"):
+those are taken out of every name and title.
 """
 
+import re
 from collections import Counter
 
 from ml.build_label_set import CPV_DIV
@@ -18,8 +21,14 @@ TITLE_CHARS = 80
 NAME_CHARS = 120
 
 
+#: An e-mail address; a number of seven digits or more, whole or in groups,
+#: with the letters a tax number starts or ends with.
+_HIDDEN = re.compile(r"\S+@\S+|\b(?:[A-Z]{1,3}[- ]?)?\d{7,}[A-Z0-9]*\b"
+                     r"|\b(?:[A-Z]{2} ?)?\d{2,4}(?:[ .-]\d{2,4}){2,}\b")
+
+
 def _short(text: str, limit: int) -> str:
-    return " ".join(text.split())[:limit]
+    return " ".join(_HIDDEN.sub(" ", text).split())[:limit]
 
 
 def _top(counts: dict[str, int], n: int) -> list[str]:

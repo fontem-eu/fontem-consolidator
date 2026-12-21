@@ -29,6 +29,15 @@ class TestPairText:
         text = " ".join(pair_text(ZARYS, MEDICUS))
         assert not any(hidden in text for hidden in ("6481997718", "b1", "z1", "m1"))
 
+    @pytest.mark.parametrize("name, read", [
+        ("Aroma Limpa - Limpezas, SA (506645541)", "Aroma Limpa - Limpezas, SA ( )"),
+        ("ST. JUDE MEDICAL ESPAÑA, S. A. (A-79658845)", "ST. JUDE MEDICAL ESPAÑA, S. A. ( )"),
+        ("Acme Sp. z o.o. NIP 525-272-68-45", "Acme Sp. z o.o. NIP"),
+        ("M i BM Ekspres OOD, office@example.com", "M i BM Ekspres OOD,"),
+        ("Route 66 Bau GmbH 2019", "Route 66 Bau GmbH 2019")])
+    def test_numbers_and_addresses_typed_into_a_name_are_taken_out(self, name, read):
+        assert side_text(Profile(name=name)) == read
+
     def test_what_the_two_share_is_counted(self):
         assert pair_text(ZARYS, MEDICUS)[0].startswith(
             "shared buyers 1 of 1, shared tenders 0, won together 2 | ZARYS")
@@ -107,10 +116,11 @@ class TestNifHolders:
         "7": "RED HAT PORTUGAL UNIPESSOAL LDA", "8": "ALTRONIX SISTEMAS ELECTRONICOS LDA"}
 
     @pytest.mark.parametrize("a, b, shown", [
-        (("1", "Juvex V - Equipamentos e serviços Lda"), ("2", "JUVEX IV - EQUIPAMENTOS, LDA"), True),
+        (("1", "Juvex V - Equipamentos e serviços Lda"),
+         ("2", "JUVEX IV - EQUIPAMENTOS, LDA"), True),
         (("3", "Ferreira & Sousa, Lda."), ("4", "Ferreira & Sousa, Ld.ª"), True),
         (("5", "Laboratório Nacional de Engenharia Civil, I.P."),
-         ("6", "Laboratório Nacional de Engenharia Civil"), False),  # the staff association's number
+         ("6", "Laboratório Nacional de Engenharia Civil"), False),  # its staff association's
         (("7", "Altronix"), ("8", "ALTRONIX SISTEMAS ELECTRÓNICOS, LDA"), False),
         (("8", "Altronix"), ("9", "Altronix, Lda"), False),  # 9 is no valid number
     ])
