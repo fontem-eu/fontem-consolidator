@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # Empty = not asked; prod renders this chart from main.
     ml_encoder_url: str = ""
     ml_encoder_timeout_s: float = 3.0
+    # Either model decides (owner, 2026-12-22): assert if the trees or the
+    # encoder is past its automatic line, propose if either is past its
+    # candidate line. Off: shadow, as above.
+    ml_encoder_decides: bool = False
 
     # Wikidata linking: HAS_WIKI from Company / Authority / Lobbyist to the
     # item they are (gitops docs/roadmap/wikidata-enrichment.md).

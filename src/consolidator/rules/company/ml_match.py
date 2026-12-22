@@ -29,11 +29,16 @@ Off unless settings.ml_match_enabled: prod renders this chart from main.
 
 With settings.ml_encoder_url, the pair encoder (src/encoder/) is asked about
 the same candidates, in one request an entity, and what it would do under
-the same holds and vetoes is recorded beside what the trees did
-(audit.record_shadow, and the decision's details). Shadow only: the encoder
-changes no decision.
+the same holds and vetoes goes into the decision's details. Then:
+- settings.ml_encoder_decides off (shadow): the trees decide; where either
+  model acts, both opinions are recorded (audit.record_shadow);
+- on (owner, 2026-12-22): either model decides. The pair is asserted if
+  either is past its automatic line and proposed if either is past its
+  candidate line; the vetoes and holds bind both. Without an answer from
+  the encoder, the trees decide alone.
 """
 
+import math
 import re
 
 from src.config import settings
@@ -237,7 +242,9 @@ class MlCompanyMatch(Rule):
         scored = (self._score_pooled(entity, mine, hit, theirs_by_id.get(hit[0]), model)
                   for hit in hits.items())
         candidates = [c for c in scored if c is not None]
-        await ask_encoder(mine, theirs_by_id, candidates)
+        # A vetoed pair stays unmatched whatever the encoder says (in shared,
+        # more than half the candidates): it is not asked about them.
+        await ask_encoder(mine, theirs_by_id, [c for c in candidates if not vetoed(entity, c)])
         return candidates
 
     async def _cluster_hits(self, entity: Entity, mine: Profile, model) -> dict[str, dict]:
@@ -297,13 +304,25 @@ class MlCompanyMatch(Rule):
         elif p > th.candidate:
             action = "flag"
             details["ml_threshold"] = th.candidate
+        confidence = p
         if candidate.context.get("encoder"):
-            await _shadow(entity, candidate, action, details)
+            action, confidence = await _with_encoder(entity, candidate, action, details)
         return Decision(
             rule_name=self.name, action=action, source_id=entity.id,
-            target_id=candidate.entity.id, confidence=p if action != "noop" else 0.0,
+            target_id=candidate.entity.id, confidence=confidence if action != "noop" else 0.0,
             entity_type="Company", details=details,
         )
+
+
+#: Strength of an action, for "either model decides".
+_STRENGTH = {"noop": 0, "flag": 1, "merge": 2}
+
+
+def vetoed(entity: Entity, candidate: Candidate) -> bool:
+    """Identifiers that differ between the two nodes or the two clusters: the
+    rule matches such a pair under no score (resolve's "skipped")."""
+    return bool(candidate.context.get("ml_cluster_conflict")) \
+        or find_conflict(entity, candidate) is not None
 
 
 async def ask_encoder(mine: Profile, theirs_by_id: dict[str, Profile],
@@ -339,16 +358,31 @@ def encoder_would(entity: Entity, candidate: Candidate,
     return "noop", None
 
 
-async def _shadow(entity: Entity, candidate: Candidate, action: str, details: dict) -> None:
-    """Record what the encoder would do beside what the trees did, when either acts."""
+async def _with_encoder(entity: Entity, candidate: Candidate, action: str,
+                        details: dict) -> tuple[str, float]:
+    """(action, confidence) once the encoder's opinion is in: the trees' own in
+    shadow, the stronger of the two when the encoder decides too."""
     shadow = candidate.context["encoder"]
     would, doubt = encoder_would(entity, candidate, details.get("skipped"))
     details.update(encoder_model=shadow["model"], encoder_score=round(shadow["score"], 4),
                    encoder_would=would)
-    if action == "noop" and would == "noop":
-        return
-    await audit.record_shadow(
-        source_id=entity.id, target_id=candidate.entity.id, regime=shadow["regime"],
-        tree_probability=details["ml_probability"], tree_action=action,
-        encoder_model=shadow["model"], encoder_score=shadow["score"], encoder_action=would,
-        held=details.get("held_for_review") or doubt, skipped=details.get("skipped"))
+    confidence = details["ml_probability"]
+    if settings.ml_encoder_decides:
+        strongest = max(_STRENGTH[action], _STRENGTH[would])
+        details["decided_by"] = [name for name, act in (("trees", action), ("encoder", would))
+                                 if act != "noop" and _STRENGTH[act] == strongest]
+        if _STRENGTH[would] > _STRENGTH[action]:
+            line = "auto" if would == "merge" else "candidate"
+            details["encoder_threshold"] = shadow["lines"][line]
+            if doubt:
+                details["held_for_review"] = doubt
+            # The encoder's logit as a probability: it decided, so it speaks for the pair.
+            return would, max(confidence, 1 / (1 + math.exp(-shadow["score"])))
+        return action, confidence
+    if action != "noop" or would != "noop":
+        await audit.record_shadow(
+            source_id=entity.id, target_id=candidate.entity.id, regime=shadow["regime"],
+            tree_probability=details["ml_probability"], tree_action=action,
+            encoder_model=shadow["model"], encoder_score=shadow["score"], encoder_action=would,
+            held=details.get("held_for_review") or doubt, skipped=details.get("skipped"))
+    return action, confidence

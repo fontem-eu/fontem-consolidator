@@ -1,0 +1,39 @@
+{
+  "name": "company-match-encoder-openvino",
+  "version": "1.1",
+  "files": [
+    {
+      "file": "mdeberta-base-labels/model.bin",
+      "sha256": "7b341d5130017a030fe1a83030823622214473fb0eee64c7bb004946be1dd403",
+      "bytes": 575705266,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1.1/mdeberta-base-labels/model.bin"
+    },
+    {
+      "file": "mdeberta-base-labels/model.json",
+      "sha256": "9d711a5a980bc06727ed6516c9abc0613491110c5775eda592ca78612bb29062",
+      "bytes": 1520,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1.1/mdeberta-base-labels/model.json"
+    },
+    {
+      "file": "mdeberta-base-labels/model.xml",
+      "sha256": "eb26e47362095e4a6803ec5630042473a628d149840028a61ed7ef48819f50f8",
+      "bytes": 736090,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1.1/mdeberta-base-labels/model.xml"
+    },
+    {
+      "file": "mdeberta-base-labels/tokenizer.json",
+      "sha256": "2abdccd8f5063a970e6bb32e8317f1751d0e3510ef9485ef5a713a795a4b2645",
+      "bytes": 16331629,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1.1/mdeberta-base-labels/tokenizer.json"
+    },
+    {
+      "file": "encoder-lines-labels-v1.jsonl.gz",
+      "sha256": "5713028804a3ea8d1b12edfd01c0da01f40be69e2de120e1e944623aa74a30ce",
+      "bytes": 1222026,
+      "rows": 360,
+      "source": "fontem-prod Neo4j (read-only), 2026-12-22: 360 pairs ml_company_match finds (the rule itself, 6,000 random anchors), drawn by the served encoder's score band (ml/build_encoder_lines.py); profiles, both models' scores, the band's pool size and a verdict by hand (same / different / unsure, with a note). The served encoder's lines (model 1.1) come from these",
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1.1/encoder-lines-labels-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}
