@@ -548,18 +548,52 @@ negatives: with the lines drawn on one half, the share asserted abroad was
 thousand non-matches until a prod sample is read.
 
 **Model kept:** mDeBERTa base trained on every hand label, 3 epochs, max 192
-tokens, fp16 (557 MB, sha256 `9c248726…94c7`), in
-`/config/ml-work/round-3/gpu3/final_mdeberta/model`, not yet in MinIO. Its
+tokens, fp16 (557 MB, sha256 `9c248726…94c7`). **Release
+`ml/releases/company-match-encoder-v1.json`** (MinIO
+`s3://ml-datasets/company-match-encoder/v1/`): the four final models
+(`mdeberta-base-labels/` is the one kept; `mdeberta-base-all/`, `e5-base-all/`,
+`e5-large-all/`), every valid out-of-fold score file (`oof/`, rows in the order
+of the `encoder-pairs-*` files; the trees' as `.npy`), round 3's labels, the
+register-checked group pairs, the name pairs, the VIES answers and the exported
+pair text. Its
 lines come from the out-of-fold scores (logits; context: auto 7.890,
-candidate 7.502; name_only: 7.971 / 7.597), as the trees' do. Serving cost,
-estimated from the timings of the size on the workspace CPU (4 threads, 180 /
-394 ms a pair at 128 / 256 tokens) and two orders a pair: about 0.5 s a pair,
-1.3 to 21 hours a day for the 9,668-150,460 pairs the trees propose. It is a
-second opinion on proposals, not a scorer for every candidate.
+candidate 7.502; name_only: 7.971 / 7.597), as the trees' do. Serving cost:
+measured on the production iGPUs, below.
 
 **Cost:** three Verda sessions, about €10 of GPU time: an L40S (the first
 delete call did nothing, so it ran past its jobs), then 2.2 h and 1.2 h on an
 A100 40GB at $1.73/h (815 pairs/s training a base model, 403 for mDeBERTa).
+
+### Served on the iGPU (2026-12-22; measured, not in the rule)
+
+The production nodes (cluster-node-3-prod, cluster-node-4) are each an Intel
+Core Ultra 5 225H with Arc graphics, exposed to pods by the Intel GPU plugin
+(gitops `infra/intel-gpu-plugin.yaml`; node-3 since gitops #927). The models run
+in OpenVINO 2026.5.1 (image `openvino/ubuntu24_runtime:2026.5.1`, which carries
+Intel's GPU runtime):
+
+- `ml/igpu/convert.py` converts a final model to OpenVINO IR (fp16 weights, 576 MB)
+  through `torch.export` (torch 2.16 has no `torch.jit.trace`). It also scores a
+  sample with torch in fp32, exactly as `ml/gpu/train_encoder.py` does.
+- `ml/igpu/bench.py` scores the same pairs with the plain `tokenizers` library and
+  the IR, and measures speed and memory (`ml/igpu/run.sh`, `ml/igpu/bench-pod.yaml`).
+- The sample is 800 pairs near the lines and 400 random ones (pairs counted both
+  orders round, as trained). Speed is in batches of at most 4 pairs.
+
+| model, device (node-4) | one pair, p50 / p95 | pairs a second | memory: process + GPU | against torch fp32 |
+|---|---|---|---|---|
+| mDeBERTa, iGPU fp16 | 22.5 / 35.6 ms | 65 | 0.5 + 1.0 GiB | largest gap 0.11 logit; 2-3 of 800 near-line pairs cross a candidate line, none an automatic one |
+| mDeBERTa, iGPU fp32 | 40.4 / 70.7 ms | 28 | 1.5 + 2.5 GiB | exact |
+| mDeBERTa, CPU 4 threads | 121 / 221 ms | 8.2 | 1.9 GiB | exact |
+| E5 base, iGPU fp16 | 11.4 / 16.3 ms | 152 | 0.5 + 0.8 GiB | largest gap 0.03; 2 cross a candidate line |
+| E5 base, iGPU fp32 | 24.9 / 43.2 ms | 51 | 1.5 + 1.8 GiB | exact |
+| E5 base, CPU 4 threads | 96 / 172 ms | 9.5 | 1.3 GiB | exact |
+
+- **node-3 matches node-4:** mDeBERTa fp16 gives the same scores at 25.0 / 40.7 ms and 53 pairs a second. node-3 also carries an etcd member and is the busier machine.
+- **The batch size sets the memory.** At batch 32, mDeBERTa fp16 took 5.0 GiB of GPU memory for 4% more speed than batch 4. On an iGPU that memory comes out of the node's RAM and the pod's cgroup. fp32 at batch 32 was OOM-killed at 6 GiB.
+- **The earlier CPU estimate was too high.** About 0.5 s a pair with torch; OpenVINO on 4 threads takes 0.12 s.
+- **Daily load.** The trees propose 9,668-150,460 pairs a day. mDeBERTa on one iGPU covers that in 2.5-39 minutes in fp16, or 6-90 minutes in fp32. Four CPU threads would need 20 minutes to 5 hours.
+- **Memory is the constraint, not speed.** node-4's memory requests stood at 96% (about 2.4 GiB free), node-3's at 71%, but node-3 uses 84% of its RAM.
 
 # company-same-name — model card (v1, shipped off)
 

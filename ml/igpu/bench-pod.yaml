@@ -1,0 +1,34 @@
+# One-off benchmark of the company pair encoders on a production iGPU (node-4 here;
+# node-3 works the same with its hostname). Copy in the IR, sample, bench.py, run.sh
+# and the tokenizers wheel with kubectl cp; see ml/README.md "Served on the iGPU".
+# Deletes itself after 3 hours (activeDeadlineSeconds); nothing else depends on it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: igpu-bench-node4
+  namespace: llm-service
+  labels: { app: igpu-bench }
+  annotations:
+    linkerd.io/inject: disabled
+spec:
+  activeDeadlineSeconds: 10800
+  restartPolicy: Never
+  nodeSelector: { kubernetes.io/hostname: cluster-node-4 }
+  tolerations:
+    - { key: void42.internal/role, operator: Equal, value: prod, effect: NoSchedule }
+  securityContext:
+    supplementalGroups: [987]   # the host's render group
+  containers:
+    - name: bench
+      image: dockerhub.void42.internal/openvino/ubuntu24_runtime:2026.5.1
+      command: ["sleep", "10800"]
+      workingDir: /work
+      securityContext: { allowPrivilegeEscalation: false }
+      resources:
+        requests: { cpu: "1", memory: 2Gi, gpu.intel.com/i915: 1 }
+        limits: { cpu: "4", memory: 6Gi, gpu.intel.com/i915: 1 }
+      volumeMounts:
+        - { name: work, mountPath: /work }
+  volumes:
+    - name: work
+      emptyDir: { sizeLimit: 4Gi }

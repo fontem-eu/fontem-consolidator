@@ -1,4 +1,5 @@
-"""Publish a model release (company-match, contract-cover, ...): datasets and weights to MinIO, manifest to git.
+"""Publish a model release (company-match, contract-cover, ...): datasets and
+weights to MinIO, manifest to git.
 
 The bytes live in MinIO (bucket ml-datasets, versioning on, private); git
 holds the manifest that names them by sha256, so a model in the repo points
@@ -8,6 +9,8 @@ usage: MINIO_ENDPOINT=127.0.0.1:19000 MINIO_ACCESS_KEY=... MINIO_SECRET_KEY=... 
        python -m ml.publish [--name NAME] VERSION MANIFEST.json MODEL.json|- DATASET.jsonl.gz [...]
 MODEL "-" publishes datasets only (experiment data with no model release).
 NAME is the model family and the bucket prefix (default company-match).
+A directory (an encoder's weights, tokenizer and config) is published file by
+file under its own name: DIR/model.safetensors, DIR/config.json, ...
 """
 
 import gzip
@@ -16,10 +19,6 @@ import json
 import os
 import sys
 from pathlib import Path
-
-from minio import Minio
-from minio.commonconfig import ENABLED
-from minio.versioningconfig import VersioningConfig
 
 BUCKET = "ml-datasets"
 DEFAULT_NAME = "company-match"
@@ -77,6 +76,27 @@ SOURCES = {
                        "up to seven DECP candidates, the labeller's verdict; rounds 1-2, hidden "
                        "controls marked, three verdicts adjudicated",
     "cover-audit-fr": "200 random assertions of the final model, judged blind",
+    "hand-labels-r3": "fontem-prod Neo4j (read-only), round 3 (2026-12-21): pairs drawn by the "
+                      "v4 trees' score band in 29 countries (ml/build_label_set.py "
+                      "--score-bands; `pool` = the band's pairs not drawn), read as hand-labels; "
+                      "labelled by hand from a dossier, hidden identifier controls. 3,272 pairs "
+                      "drawn, 960 with a verdict (488 same, 408 different, 64 unsure): DEU POL "
+                      "NLD LVA EST CYP complete, ESP GRC CZE SVK partial; the rest unlabelled",
+    "register-groups": "fontem-prod Neo4j (read-only): records of the 35 SAME_AS groups that "
+                       "joined a company and its partnership (2026-12-21), paired and labelled "
+                       "case by case from the registers (VIES, KRS, Handelsregister)",
+    "name-variants": "fontem event log: names written beside one real VAT number (same) and "
+                     "beside two real VATs more than 2 edits apart (different); consortia and "
+                     "ambiguous names dropped, at most 600 of each per country "
+                     "(ml/build_name_variants.py); training only",
+    "vies-pt": "VIES answers (2026-12-21) for the Portuguese NIFs of the BASE pairs: valid or "
+               "not, and the holder's name; ml/nif_holders.py keeps a BASE non-match only when "
+               "the register shows two firms",
+    "encoder-pairs-labels": "every row an encoder trains on (ml/export_pairs.py over base-pt-v4, "
+                            "base-pt-pooled-v4 with vies-pt, hand-labels-v4, hand-labels-r3, "
+                            "register-groups): pair text without identifiers (ml/pair_text.py), "
+                            "label, weight, fold by connected records",
+    "encoder-pairs-all": "encoder-pairs-labels plus name-variants",
 }
 
 
@@ -88,13 +108,38 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def describe(path: Path) -> dict:
-    entry = {"file": path.name, "sha256": sha256(path), "bytes": path.stat().st_size}
+def files_of(paths: list[Path]) -> list[tuple[Path, str]]:
+    """(path, name in the release): a file under its own name, a directory's
+    files under DIR/FILE."""
+    out = []
+    for path in paths:
+        if path.is_dir():
+            out += [(f, f"{path.name}/{f.name}") for f in sorted(path.iterdir()) if f.is_file()]
+        else:
+            out.append((path, path.name))
+    return out
+
+
+def describe(path: Path, name: str | None = None) -> dict:
+    entry = {"file": name or path.name, "sha256": sha256(path), "bytes": path.stat().st_size}
     if path.name.endswith(".jsonl.gz"):
         with gzip.open(path, "rt", encoding="utf-8") as fh:
             entry["rows"] = sum(1 for _ in fh)
         entry["source"] = SOURCES[path.name.rsplit("-v", 1)[0]]
     return entry
+
+
+def _bucket():
+    """A client for the bucket, created with versioning on if it is missing."""
+    # pylint: disable-next=import-outside-toplevel  # not installed where the tests run
+    from minio import Minio, commonconfig, versioningconfig
+
+    client = Minio(os.environ["MINIO_ENDPOINT"], access_key=os.environ["MINIO_ACCESS_KEY"],
+                   secret_key=os.environ["MINIO_SECRET_KEY"], secure=False)
+    if not client.bucket_exists(BUCKET):
+        client.make_bucket(BUCKET)
+    client.set_bucket_versioning(BUCKET, versioningconfig.VersioningConfig(commonconfig.ENABLED))
+    return client
 
 
 def main() -> None:
@@ -104,15 +149,11 @@ def main() -> None:
         name, args = args[1], args[2:]
     version, manifest_path, model_path, datasets = (
         args[0], Path(args[1]), Path(args[2]), [Path(p) for p in args[3:]])
-    client = Minio(os.environ["MINIO_ENDPOINT"], access_key=os.environ["MINIO_ACCESS_KEY"],
-                   secret_key=os.environ["MINIO_SECRET_KEY"], secure=False)
-    if not client.bucket_exists(BUCKET):
-        client.make_bucket(BUCKET)
-    client.set_bucket_versioning(BUCKET, VersioningConfig(ENABLED))
-    paths = ([] if str(model_path) == "-" else [model_path]) + datasets
-    files = [describe(p) for p in paths]
-    for path, entry in zip(paths, files):
-        key = f"{name}/v{version}/{path.name}"
+    client = _bucket()
+    paths = files_of(([] if str(model_path) == "-" else [model_path]) + datasets)
+    files = [describe(path, file) for path, file in paths]
+    for (path, _), entry in zip(paths, files):
+        key = f"{name}/v{version}/{entry['file']}"
         client.fput_object(BUCKET, key, str(path), metadata={"sha256": entry["sha256"]})
         entry["object"] = f"s3://{BUCKET}/{key}"
     manifest = {"name": name, "version": version, "files": files,
