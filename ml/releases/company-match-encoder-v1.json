@@ -1,0 +1,193 @@
+{
+  "name": "company-match-encoder",
+  "version": "1",
+  "files": [
+    {
+      "file": "mdeberta-base-labels/config.json",
+      "sha256": "8e8e8fc0f6160294ae1dd4587261483785de51ef2e1ae8d029b42a3e0f776fda",
+      "bytes": 1003,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-labels/config.json"
+    },
+    {
+      "file": "mdeberta-base-labels/model.safetensors",
+      "sha256": "9c2487265309472167e8ec26e1e9ef110389905138c688c6e80c9094792594c7",
+      "bytes": 557644770,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-labels/model.safetensors"
+    },
+    {
+      "file": "mdeberta-base-labels/tokenizer.json",
+      "sha256": "2abdccd8f5063a970e6bb32e8317f1751d0e3510ef9485ef5a713a795a4b2645",
+      "bytes": 16331629,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-labels/tokenizer.json"
+    },
+    {
+      "file": "mdeberta-base-labels/tokenizer_config.json",
+      "sha256": "0dbe41323167ba5f2e1e876ccd05068318dd2378b922bdfd924a389dba3bcc7a",
+      "bytes": 538,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-labels/tokenizer_config.json"
+    },
+    {
+      "file": "mdeberta-base-all/config.json",
+      "sha256": "8e8e8fc0f6160294ae1dd4587261483785de51ef2e1ae8d029b42a3e0f776fda",
+      "bytes": 1003,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-all/config.json"
+    },
+    {
+      "file": "mdeberta-base-all/model.safetensors",
+      "sha256": "2ae5dc0a46e431d837a29b4009f7b63f5ea49e8241d30a08d6588695e39bb57a",
+      "bytes": 557644770,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-all/model.safetensors"
+    },
+    {
+      "file": "mdeberta-base-all/tokenizer.json",
+      "sha256": "2abdccd8f5063a970e6bb32e8317f1751d0e3510ef9485ef5a713a795a4b2645",
+      "bytes": 16331629,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-all/tokenizer.json"
+    },
+    {
+      "file": "mdeberta-base-all/tokenizer_config.json",
+      "sha256": "0dbe41323167ba5f2e1e876ccd05068318dd2378b922bdfd924a389dba3bcc7a",
+      "bytes": 538,
+      "object": "s3://ml-datasets/company-match-encoder/v1/mdeberta-base-all/tokenizer_config.json"
+    },
+    {
+      "file": "e5-base-all/config.json",
+      "sha256": "77de5979425f5ff9bd2739c24cb2ca9b16b82c1189a19a0d94a6cbf868752b43",
+      "bytes": 840,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-base-all/config.json"
+    },
+    {
+      "file": "e5-base-all/model.safetensors",
+      "sha256": "b3c927897c7afae07dfd68cc980d03d707e8465768cac4fefc01bee20a021346",
+      "bytes": 556112978,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-base-all/model.safetensors"
+    },
+    {
+      "file": "e5-base-all/tokenizer.json",
+      "sha256": "94b6f66edb763a1de9ee0edb887c3c33d2522e18a9fad2199600e485832af325",
+      "bytes": 17082987,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-base-all/tokenizer.json"
+    },
+    {
+      "file": "e5-base-all/tokenizer_config.json",
+      "sha256": "e06e4c713f57b185222e34ad0deed56baa1b4e4aa2edef8f33e3f794e4cfd5ab",
+      "bytes": 383,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-base-all/tokenizer_config.json"
+    },
+    {
+      "file": "e5-large-all/config.json",
+      "sha256": "57c1f654a7044a6465ef71a81dd226107797140fb9cf5983bebba6c2cca5cdd5",
+      "bytes": 841,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-large-all/config.json"
+    },
+    {
+      "file": "e5-large-all/model.safetensors",
+      "sha256": "33dde3f11648580574a06a70533e54b1dcf7a889a85bbeb532e02f25343016d3",
+      "bytes": 1119831034,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-large-all/model.safetensors"
+    },
+    {
+      "file": "e5-large-all/tokenizer.json",
+      "sha256": "94b6f66edb763a1de9ee0edb887c3c33d2522e18a9fad2199600e485832af325",
+      "bytes": 17082987,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-large-all/tokenizer.json"
+    },
+    {
+      "file": "e5-large-all/tokenizer_config.json",
+      "sha256": "e06e4c713f57b185222e34ad0deed56baa1b4e4aa2edef8f33e3f794e4cfd5ab",
+      "bytes": 383,
+      "object": "s3://ml-datasets/company-match-encoder/v1/e5-large-all/tokenizer_config.json"
+    },
+    {
+      "file": "oof/e5-base-all.json",
+      "sha256": "cb8c2e77270ef35e4393c60c58f831749872ecc866d9304b8e4df488d8c812dd",
+      "bytes": 1551522,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/e5-base-all.json"
+    },
+    {
+      "file": "oof/e5-large-all.json",
+      "sha256": "4dbd297fd60a0c5c8bbbdcfc8be8316aeae08438ef79b7d6b45846e8df8b0e2f",
+      "bytes": 1551197,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/e5-large-all.json"
+    },
+    {
+      "file": "oof/mdeberta-base-all.json",
+      "sha256": "a4b8d6331521405e76fd300e3c85ce16d8b9a9a7e831fda3dcdd62df1ef0a9b1",
+      "bytes": 1551686,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/mdeberta-base-all.json"
+    },
+    {
+      "file": "oof/mdeberta-base-labels.json",
+      "sha256": "8c9cc2cfc7c02c3142e1188453e737f6cb47268cdeb95009b7dbd8b7a1ade210",
+      "bytes": 1257950,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/mdeberta-base-labels.json"
+    },
+    {
+      "file": "oof/trees-all.npy",
+      "sha256": "9e71cd3036eb702fda7f19f9aa5a510f237459782cd13f9b1ceecb1ed87a9908",
+      "bytes": 678320,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/trees-all.npy"
+    },
+    {
+      "file": "oof/trees-labels.npy",
+      "sha256": "adb4a0ef10a46bfb8c060b60f9a4a32bbd3ce6ac3f6bcff6c32e429e28f664ae",
+      "bytes": 550544,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/trees-labels.npy"
+    },
+    {
+      "file": "oof/xlmr-base-all.json",
+      "sha256": "e06ab77d46666aaa808b29fb8a42d3986d7c16870eb3319dc0e6a8094e198ca1",
+      "bytes": 1551484,
+      "object": "s3://ml-datasets/company-match-encoder/v1/oof/xlmr-base-all.json"
+    },
+    {
+      "file": "hand-labels-r3-v1.jsonl.gz",
+      "sha256": "036bd644d8036275be3aa46c768f7bd2409b9e19e1035ea4265bc41c2b5347fe",
+      "bytes": 9959718,
+      "rows": 3272,
+      "source": "fontem-prod Neo4j (read-only), round 3 (2026-12-21): pairs drawn by the v4 trees' score band in 29 countries (ml/build_label_set.py --score-bands; `pool` = the band's pairs not drawn), read as hand-labels; labelled by hand from a dossier, hidden identifier controls. 3,272 pairs drawn, 960 with a verdict (488 same, 408 different, 64 unsure): DEU POL NLD LVA EST CYP complete, ESP GRC CZE SVK partial; the rest unlabelled",
+      "object": "s3://ml-datasets/company-match-encoder/v1/hand-labels-r3-v1.jsonl.gz"
+    },
+    {
+      "file": "register-groups-v1.jsonl.gz",
+      "sha256": "6edef9e6baba2e121440a3b5b7cbfafa61fd439a584218a57587e47cc3da6aa3",
+      "bytes": 2784247,
+      "rows": 209,
+      "source": "fontem-prod Neo4j (read-only): records of the 35 SAME_AS groups that joined a company and its partnership (2026-12-21), paired and labelled case by case from the registers (VIES, KRS, Handelsregister)",
+      "object": "s3://ml-datasets/company-match-encoder/v1/register-groups-v1.jsonl.gz"
+    },
+    {
+      "file": "name-variants-v1.jsonl.gz",
+      "sha256": "59dfdb7242f2cedcd1db86dc4dc7599276d218daa138cc0fafebd1561d1c2867",
+      "bytes": 702301,
+      "rows": 15972,
+      "source": "fontem event log: names written beside one real VAT number (same) and beside two real VATs more than 2 edits apart (different); consortia and ambiguous names dropped, at most 600 of each per country (ml/build_name_variants.py); training only",
+      "object": "s3://ml-datasets/company-match-encoder/v1/name-variants-v1.jsonl.gz"
+    },
+    {
+      "file": "vies-pt-v1.jsonl.gz",
+      "sha256": "75b89bb1fe945e5f3558be085c34fd2f584e266df717e6669c1960c2defe83e3",
+      "bytes": 134470,
+      "rows": 9018,
+      "source": "VIES answers (2026-12-21) for the Portuguese NIFs of the BASE pairs: valid or not, and the holder's name; ml/nif_holders.py keeps a BASE non-match only when the register shows two firms",
+      "object": "s3://ml-datasets/company-match-encoder/v1/vies-pt-v1.jsonl.gz"
+    },
+    {
+      "file": "encoder-pairs-labels-v1.jsonl.gz",
+      "sha256": "870ba2ecc3b565df1dce05185ac63f14f82a571e4f678e61e0086776fdb629d5",
+      "bytes": 4524989,
+      "rows": 68802,
+      "source": "every row an encoder trains on (ml/export_pairs.py over base-pt-v4, base-pt-pooled-v4 with vies-pt, hand-labels-v4, hand-labels-r3, register-groups): pair text without identifiers (ml/pair_text.py), label, weight, fold by connected records",
+      "object": "s3://ml-datasets/company-match-encoder/v1/encoder-pairs-labels-v1.jsonl.gz"
+    },
+    {
+      "file": "encoder-pairs-all-v1.jsonl.gz",
+      "sha256": "d5bbd94bed71a6fadc2fc673d5d179c2f80174d311e61c8131890e245d737db5",
+      "bytes": 4940349,
+      "rows": 84774,
+      "source": "encoder-pairs-labels plus name-variants",
+      "object": "s3://ml-datasets/company-match-encoder/v1/encoder-pairs-all-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

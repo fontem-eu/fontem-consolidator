@@ -31,3 +31,17 @@ def test_model_was_trained_on_the_released_datasets():
     assert trained_on
     for dataset in trained_on:
         assert files[dataset["file"]]["sha256"] == dataset["sha256"]
+
+
+def test_a_directory_is_published_file_by_file_under_its_name(tmp_path):
+    # pylint: disable-next=import-outside-toplevel
+    from ml.publish import files_of
+    model = tmp_path / "mdeberta-base-labels"
+    model.mkdir()
+    for name in ("config.json", "model.safetensors"):
+        (model / name).write_text("{}")
+    data = tmp_path / "hand-labels-r3-v1.jsonl.gz"
+    data.write_bytes(b"")
+    assert [name for _, name in files_of([model, data])] == [
+        "mdeberta-base-labels/config.json", "mdeberta-base-labels/model.safetensors",
+        "hand-labels-r3-v1.jsonl.gz"]

@@ -548,14 +548,17 @@ negatives: with the lines drawn on one half, the share asserted abroad was
 thousand non-matches until a prod sample is read.
 
 **Model kept:** mDeBERTa base trained on every hand label, 3 epochs, max 192
-tokens, fp16 (557 MB, sha256 `9c248726…94c7`), in
-`/config/ml-work/round-3/gpu3/final_mdeberta/model`, not yet in MinIO. Its
+tokens, fp16 (557 MB, sha256 `9c248726…94c7`). **Release
+`ml/releases/company-match-encoder-v1.json`** (MinIO
+`s3://ml-datasets/company-match-encoder/v1/`): the four final models
+(`mdeberta-base-labels/` is the one kept; `mdeberta-base-all/`, `e5-base-all/`,
+`e5-large-all/`), every valid out-of-fold score file (`oof/`, rows in the order
+of the `encoder-pairs-*` files; the trees' as `.npy`), round 3's labels, the
+register-checked group pairs, the name pairs, the VIES answers and the exported
+pair text. Its
 lines come from the out-of-fold scores (logits; context: auto 7.890,
-candidate 7.502; name_only: 7.971 / 7.597), as the trees' do. Serving cost,
-estimated from the timings of the size on the workspace CPU (4 threads, 180 /
-394 ms a pair at 128 / 256 tokens) and two orders a pair: about 0.5 s a pair,
-1.3 to 21 hours a day for the 9,668-150,460 pairs the trees propose. It is a
-second opinion on proposals, not a scorer for every candidate.
+candidate 7.502; name_only: 7.971 / 7.597), as the trees' do. Serving cost:
+not measured yet.
 
 **Cost:** three Verda sessions, about €10 of GPU time: an L40S (the first
 delete call did nothing, so it ran past its jobs), then 2.2 h and 1.2 h on an
