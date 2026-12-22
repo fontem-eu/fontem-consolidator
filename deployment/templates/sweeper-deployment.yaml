@@ -129,6 +129,9 @@ spec:
               value: "{{ .Values.mlMatchWide | default false }}"
             - name: CONSOLIDATOR_ML_SAME_NAME_ENABLED
               value: "{{ .Values.mlSameNameEnabled | default false }}"
+            # The pair encoder, asked in shadow by ml_company_match. Empty = not asked.
+            - name: CONSOLIDATOR_ML_ENCODER_URL
+              value: "{{ .Values.mlEncoderUrl | default "" }}"
             # Labels the sweep rotates over. Lobbyist is only worth adding
             # with wikidataEnabled: no other rule reads it.
             - name: SWEEP_LABELS

@@ -1,0 +1,31 @@
+{
+  "name": "company-match-encoder-openvino",
+  "version": "1",
+  "files": [
+    {
+      "file": "mdeberta-base-labels/model.bin",
+      "sha256": "7b341d5130017a030fe1a83030823622214473fb0eee64c7bb004946be1dd403",
+      "bytes": 575705266,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1/mdeberta-base-labels/model.bin"
+    },
+    {
+      "file": "mdeberta-base-labels/model.json",
+      "sha256": "f11f84b669f1f5beb12f0488a41a67c97f7c6ecdc06f41b0aaf815a3e8967568",
+      "bytes": 1074,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1/mdeberta-base-labels/model.json"
+    },
+    {
+      "file": "mdeberta-base-labels/model.xml",
+      "sha256": "eb26e47362095e4a6803ec5630042473a628d149840028a61ed7ef48819f50f8",
+      "bytes": 736090,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1/mdeberta-base-labels/model.xml"
+    },
+    {
+      "file": "mdeberta-base-labels/tokenizer.json",
+      "sha256": "2abdccd8f5063a970e6bb32e8317f1751d0e3510ef9485ef5a713a795a4b2645",
+      "bytes": 16331629,
+      "object": "s3://ml-datasets/company-match-encoder-openvino/v1/mdeberta-base-labels/tokenizer.json"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

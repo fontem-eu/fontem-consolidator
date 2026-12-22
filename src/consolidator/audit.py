@@ -179,6 +179,69 @@ async def record_decision(  # pylint: disable=too-many-arguments
     return row["decision_id"]
 
 
+#: The pair encoder's shadow decisions (ml_company_match with
+#: settings.ml_encoder_url): what the encoder would have done beside what the
+#: rule did, for every pair where either acts. Created on first use, after a
+#: catalog check: IF NOT EXISTS still takes a lock on every call.
+SHADOW_SQL = """
+CREATE TABLE IF NOT EXISTS consolidation.encoder_shadow (
+    decided_at       timestamptz NOT NULL DEFAULT now(),
+    source_id        text NOT NULL,
+    target_id        text NOT NULL,
+    regime           text,
+    tree_probability double precision,
+    tree_action      text,
+    encoder_model    text,
+    encoder_score    double precision,
+    encoder_action   text,
+    held             text,
+    skipped          text
+);
+CREATE INDEX IF NOT EXISTS encoder_shadow_decided_at
+    ON consolidation.encoder_shadow (decided_at);
+"""
+
+_SHADOW_INSERT = """
+INSERT INTO consolidation.encoder_shadow
+  (source_id, target_id, regime, tree_probability, tree_action, encoder_model,
+   encoder_score, encoder_action, held, skipped)
+VALUES
+  (%(source_id)s, %(target_id)s, %(regime)s, %(tree_probability)s, %(tree_action)s,
+   %(encoder_model)s, %(encoder_score)s, %(encoder_action)s, %(held)s, %(skipped)s)
+"""
+
+_SHADOW_COLUMNS = ("source_id", "target_id", "regime", "tree_probability", "tree_action",
+                   "encoder_model", "encoder_score", "encoder_action", "held", "skipped")
+
+
+def _shadow_table(conn) -> bool:
+    return conn.execute(
+        "SELECT to_regclass('consolidation.encoder_shadow')").fetchone()[0] is not None
+
+
+def _insert_shadow(conn, row: dict) -> None:
+    if not _shadow_table(conn):
+        try:
+            conn.execute(SHADOW_SQL)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Another pod created it in the same instant.
+            if not _shadow_table(conn):
+                raise
+    conn.execute(_SHADOW_INSERT, row)
+
+
+async def record_shadow(**values: Any) -> None:
+    """Best effort, like a rule decision: logged and dropped on failure."""
+    if not _store.configured():
+        return
+    row = {column: values.get(column) for column in _SHADOW_COLUMNS}
+    try:
+        await asyncio.to_thread(_store.run, lambda conn: _insert_shadow(conn, row))
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("audit: shadow {src}->{dst} not recorded: {exc}",
+                       src=row["source_id"], dst=row["target_id"], exc=exc)
+
+
 # Same columns as record_decision, for a person's decision.
 async def record_review(  # pylint: disable=too-many-arguments
     *,
@@ -292,7 +355,17 @@ async def prune(retention_days: int, *, batch: int = 50_000) -> int:
             if cur.rowcount < batch:
                 return total
 
+    def _delete_shadow(conn) -> int:
+        if not _shadow_table(conn):
+            return 0
+        return conn.execute("DELETE FROM consolidation.encoder_shadow WHERE decided_at < %s",
+                            (cutoff,)).rowcount
+
     deleted = await asyncio.to_thread(_store.run, _delete)
+    shadow = await asyncio.to_thread(_store.run, _delete_shadow)
+    if shadow:
+        logger.info("audit: pruned {n} encoder shadow rows older than {d} days",
+                    n=shadow, d=retention_days)
     if deleted:
         logger.info("audit: pruned {n} rule decisions older than {d} days",
                     n=deleted, d=retention_days)

@@ -1,0 +1,24 @@
+# The company-match pair encoder (src/encoder/): OpenVINO with Intel's GPU
+# compute runtime, for the iGPUs of the production nodes. The model is not in
+# the image: it is mounted read-only and checked against the sha256 the
+# deployment pins (src/encoder/runtime.py).
+#
+# Built by CI beside the consolidator image when src/encoder/ or this file
+# changes. The base is OpenVINO's own Ubuntu runtime, which carries the GPU
+# driver stack a minimal image cannot; it keeps a shell and apt, so this
+# image is built without minimal-enforce.
+FROM dockerhub.void42.internal/openvino/ubuntu24_runtime:2026.5.1@sha256:10c6bdf111559f1022c50e1cce245e33cda9364433fdddfdb1d7f971425a71b0
+USER root
+ENV PIP_INDEX_URL=https://nexus.void42.internal/repository/pypi-proxy/simple/ \
+    PIP_TRUSTED_HOST=nexus.void42.internal
+# Only Tokenizer.from_file is used: none of the hub client tokenizers would
+# pull in. The runtime then needs no pip.
+RUN pip install --no-cache-dir --no-deps tokenizers==0.23.3 && pip uninstall -y pip
+WORKDIR /app
+COPY src/__init__.py src/__init__.py
+COPY src/encoder/ src/encoder/
+# The image's own user, already in its render group.
+USER openvino
+ENV PYTHONUNBUFFERED=1
+EXPOSE 8080
+ENTRYPOINT ["python3", "-m", "src.encoder"]

@@ -25,6 +25,10 @@ class _Cursor:
     def fetchall(self):
         return self._rows
 
+    @staticmethod
+    def fetchone():
+        return (None,)      # to_regclass: no encoder shadow table here
+
 
 class _Conn:
     def __init__(self, rows=None, rowcounts=None):
@@ -139,8 +143,9 @@ def test_listing_applies_one_clause_per_filter(store):
 def test_pruning_deletes_only_rule_decisions_in_batches(store):
     store.conn = _Conn(rowcounts=[3, 3, 1])
     assert asyncio.run(audit.prune(180, batch=3)) == 7
-    assert len(store.conn.executed) == 3
-    assert all("origin = 'rule'" in sql for sql, _ in store.conn.executed)
+    deletes = [sql for sql, _ in store.conn.executed if "DELETE" in sql]
+    assert len(deletes) == 3
+    assert all("origin = 'rule'" in sql for sql in deletes)
 
 
 def test_nothing_is_written_without_the_events_database(monkeypatch):
