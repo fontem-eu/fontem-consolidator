@@ -484,7 +484,7 @@ it as an order of magnitude.
 
 The owner asked whether a fine-tuned multilingual transformer reads pairs
 better than the trees. It reads the names and contract titles as text
-(`ml/pair_text.py`): no identifier, and numbers or e-mail addresses typed into
+(`src/consolidator/ml/pair_text.py`): no identifier, and numbers or e-mail addresses typed into
 a name are taken out. Trained on rented GPUs (`ml/gpu/verda.py`,
 `ml/gpu/train_encoder.py`), compared on the same pairs (`ml/compare_encoder.py`,
 `ml/experiments/either_model.py`).
@@ -594,6 +594,31 @@ Intel's GPU runtime):
 - **The earlier CPU estimate was too high.** About 0.5 s a pair with torch; OpenVINO on 4 threads takes 0.12 s.
 - **Daily load.** The trees propose 9,668-150,460 pairs a day. mDeBERTa on one iGPU covers that in 2.5-39 minutes in fp16, or 6-90 minutes in fp32. Four CPU threads would need 20 minutes to 5 hours.
 - **Memory is the constraint, not speed.** node-4's memory requests stood at 96% (about 2.4 GiB free), node-3's at 71%, but node-3 uses 84% of its RAM.
+
+### Serving in shadow (2026-12-22; the owner chose fp16)
+
+- **Server:** `src/encoder/` (image `Dockerfile.encoder`, built by CI when it
+  changes) answers `POST /score` with a score a pair, the model's name and its
+  lines. It is the standard library over OpenVINO, with one lock for the
+  device and chunks of at most 4 pairs. Before it listens it checks the model
+  directory against `model.json`, and `model.json` against the sha256 the
+  deployment pins.
+- **Model:** release `ml/releases/company-match-encoder-openvino-v1.json`
+  (MinIO `s3://ml-datasets/company-match-encoder-openvino/v1/`): the IR of
+  `mdeberta-base-labels`, its tokenizer and `model.json`, which holds the
+  lines and the sha256 of the other three. The pods read a copy from a
+  read-only NFS volume.
+- **Client:** with `mlEncoderUrl` set, `ml_company_match` sends an entity's
+  candidates in one request (text from `src/consolidator/ml/pair_text.py`,
+  the function the training text came from). It records the score and what
+  the encoder would do in the decision's details. Every pair where either
+  model acts also gets a row in `consolidation.encoder_shadow`, pruned with
+  the decision log. The trees still decide alone. Failures cost nothing: a
+  timeout (3 s), an error or an odd answer means "no opinion", and the client
+  waits a minute before it asks again.
+- **Checked through the server**, CPU, 1,200 sample pairs
+  (`ml/igpu/check_served.py`): largest gap to torch fp32 0.0013, no pair
+  crosses a line. The same check runs against the deployed pods.
 
 # company-same-name — model card (v1, shipped off)
 

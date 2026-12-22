@@ -14,7 +14,7 @@ import json
 import random
 import sys
 
-from ml.pair_text import pair_text
+from src.consolidator.ml.pair_text import pair_text
 from ml.train_v4 import load, weights
 
 

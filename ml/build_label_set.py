@@ -45,6 +45,7 @@ from src.consolidator.ml.cluster import cluster_conflict
 from src.consolidator.ml.context import load_wide_profiles
 from src.consolidator.ml import model as ml_model
 from src.consolidator.ml.features import FEATURES_V4, in_domain_v2, pair_features_v4, same_name, token_set
+from src.consolidator.ml.pair_text import CPV_DIV
 from src.consolidator.ml.profile import Profile
 
 AUTO_DIFFERENT = 150
@@ -61,22 +62,6 @@ MAX_CONTRACTS = 200
 # records ("Marsh Investments International" / "Mercer Global Investments
 # Europe") that only the succession record ties together.
 ID_METHODS = ["exact_vat_match", "exact_lei_match", "exact_register_number_match"]
-CPV_DIV = {
-    "03": "agriculture", "09": "fuels", "14": "mining", "15": "food", "16": "agri machinery",
-    "18": "clothing", "19": "leather/textiles", "22": "printed matter", "24": "chemicals",
-    "30": "office/IT equipment", "31": "electrical equipment", "32": "telecom equipment",
-    "33": "medical equipment/pharma", "34": "transport equipment", "35": "security/defence",
-    "37": "sports/toys", "38": "lab instruments", "39": "furniture", "41": "water",
-    "42": "industrial machinery", "43": "construction machinery", "44": "construction materials",
-    "45": "construction work", "48": "software", "50": "repair/maintenance",
-    "51": "installation", "55": "hotel/catering", "60": "transport services",
-    "63": "transport support", "64": "postal/telecom services", "65": "utilities",
-    "66": "finance/insurance", "70": "real estate", "71": "architecture/engineering",
-    "72": "IT services", "73": "R&D", "75": "public administration", "76": "oil/gas services",
-    "77": "agri/forestry services", "79": "business services", "80": "education/training",
-    "85": "health/social", "90": "waste/cleaning/environment", "92": "culture/sport",
-    "98": "other community services",
-}
 _ANCHORS = """
 MATCH (c:Company)
 WHERE c.gmr_id STARTS WITH $p AND c.country = $cc AND c.name IS NOT NULL

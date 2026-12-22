@@ -26,18 +26,27 @@ Out of the model's domain, it abstains:
   number) are different companies whatever the score.
 
 Off unless settings.ml_match_enabled: prod renders this chart from main.
+
+With settings.ml_encoder_url, the pair encoder (src/encoder/) is asked about
+the same candidates, in one request an entity, and what it would do under
+the same holds and vetoes is recorded beside what the trees did
+(audit.record_shadow, and the decision's details). Shadow only: the encoder
+changes no decision.
 """
 
 import re
 
 from src.config import settings
+from src.consolidator import audit
 from src.consolidator.joint_bids import looks_like_consortium
+from src.consolidator.ml import encoder as ml_encoder
 from src.consolidator.ml import model as ml_model
 from src.consolidator.ml.cluster import cluster_conflict, load_cluster_profiles
 from src.consolidator.ml.context import load_wide_profiles
 from src.consolidator.ml.features import (FEATURES_V4, in_domain_v2, pair_features,
                                           pair_features_v2, pair_features_v4, same_name,
                                           token_set)
+from src.consolidator.ml.pair_text import pair_text
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
 from src.consolidator.rules.company.fuzzy import _lucene_sanitize, _numbers_agree
@@ -227,7 +236,9 @@ class MlCompanyMatch(Rule):
                                     max_contracts=settings.ml_match_max_contracts)
         scored = (self._score_pooled(entity, mine, hit, theirs_by_id.get(hit[0]), model)
                   for hit in hits.items())
-        return [c for c in scored if c is not None]
+        candidates = [c for c in scored if c is not None]
+        await ask_encoder(mine, theirs_by_id, candidates)
+        return candidates
 
     async def _cluster_hits(self, entity: Entity, mine: Profile, model) -> dict[str, dict]:
         """Fulltext hits for the cluster, in the model's domain, not members of it.
@@ -286,8 +297,58 @@ class MlCompanyMatch(Rule):
         elif p > th.candidate:
             action = "flag"
             details["ml_threshold"] = th.candidate
+        if candidate.context.get("encoder"):
+            await _shadow(entity, candidate, action, details)
         return Decision(
             rule_name=self.name, action=action, source_id=entity.id,
             target_id=candidate.entity.id, confidence=p if action != "noop" else 0.0,
             entity_type="Company", details=details,
         )
+
+
+async def ask_encoder(mine: Profile, theirs_by_id: dict[str, Profile],
+                      candidates: list[Candidate]) -> None:
+    """The encoder's score, regime and lines on each candidate's context;
+    nothing when no encoder is configured or it has no opinion."""
+    encoder = ml_encoder.client()
+    if encoder is None or not candidates:
+        return
+    sides = [theirs_by_id[c.entity.id] for c in candidates]
+    opinion = await encoder.opinion([pair_text(mine, theirs) for theirs in sides])
+    if opinion is None:
+        return
+    for candidate, theirs, score in zip(candidates, sides, opinion.scores):
+        regime = "context" if mine.has_context and theirs.has_context else "name_only"
+        if regime in opinion.lines:
+            candidate.context["encoder"] = {"model": opinion.model, "score": score,
+                                            "regime": regime, "lines": opinion.lines[regime]}
+
+
+def encoder_would(entity: Entity, candidate: Candidate,
+                  skipped: str | None) -> tuple[str, str | None]:
+    """(action, hold) the encoder's score calls for, under the rule's own
+    vetoes and holds: a conflict stops it, two companies by name are proposed."""
+    shadow = candidate.context["encoder"]
+    if skipped:
+        return "noop", None
+    if shadow["score"] > shadow["lines"]["auto"]:
+        doubt = two_companies_by_name(entity.properties, candidate.entity.properties)
+        return ("flag" if doubt else "merge"), doubt
+    if shadow["score"] > shadow["lines"]["candidate"]:
+        return "flag", None
+    return "noop", None
+
+
+async def _shadow(entity: Entity, candidate: Candidate, action: str, details: dict) -> None:
+    """Record what the encoder would do beside what the trees did, when either acts."""
+    shadow = candidate.context["encoder"]
+    would, doubt = encoder_would(entity, candidate, details.get("skipped"))
+    details.update(encoder_model=shadow["model"], encoder_score=round(shadow["score"], 4),
+                   encoder_would=would)
+    if action == "noop" and would == "noop":
+        return
+    await audit.record_shadow(
+        source_id=entity.id, target_id=candidate.entity.id, regime=shadow["regime"],
+        tree_probability=details["ml_probability"], tree_action=action,
+        encoder_model=shadow["model"], encoder_score=shadow["score"], encoder_action=would,
+        held=details.get("held_for_review") or doubt, skipped=details.get("skipped"))

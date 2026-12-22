@@ -12,13 +12,30 @@ those are taken out of every name and title.
 import re
 from collections import Counter
 
-from ml.build_label_set import CPV_DIV
 from src.consolidator.ml.profile import Profile
 
 MAX_SPELLINGS = 3
 MAX_TITLES = 3
 TITLE_CHARS = 80
 NAME_CHARS = 120
+
+#: CPV divisions (the code's first two digits) in words, as the encoder read them.
+CPV_DIV = {
+    "03": "agriculture", "09": "fuels", "14": "mining", "15": "food", "16": "agri machinery",
+    "18": "clothing", "19": "leather/textiles", "22": "printed matter", "24": "chemicals",
+    "30": "office/IT equipment", "31": "electrical equipment", "32": "telecom equipment",
+    "33": "medical equipment/pharma", "34": "transport equipment", "35": "security/defence",
+    "37": "sports/toys", "38": "lab instruments", "39": "furniture", "41": "water",
+    "42": "industrial machinery", "43": "construction machinery", "44": "construction materials",
+    "45": "construction work", "48": "software", "50": "repair/maintenance",
+    "51": "installation", "55": "hotel/catering", "60": "transport services",
+    "63": "transport support", "64": "postal/telecom services", "65": "utilities",
+    "66": "finance/insurance", "70": "real estate", "71": "architecture/engineering",
+    "72": "IT services", "73": "R&D", "75": "public administration", "76": "oil/gas services",
+    "77": "agri/forestry services", "79": "business services", "80": "education/training",
+    "85": "health/social", "90": "waste/cleaning/environment", "92": "culture/sport",
+    "98": "other community services",
+}
 
 
 #: An e-mail address; a number of seven digits or more, whole or in groups,

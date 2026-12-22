@@ -133,6 +133,12 @@ class Settings(BaseSettings):
     # environment turns it on, as above. Empty path = the shipped model.
     ml_same_name_enabled: bool = False
     ml_same_name_model_path: str = ""
+    # The pair encoder (src/encoder/, one pod on each prod node's iGPU), asked
+    # by ml_company_match about the pairs it found. Shadow: what the encoder
+    # would do is recorded (audit.record_shadow) and no decision changes.
+    # Empty = not asked; prod renders this chart from main.
+    ml_encoder_url: str = ""
+    ml_encoder_timeout_s: float = 3.0
 
     # Wikidata linking: HAS_WIKI from Company / Authority / Lobbyist to the
     # item they are (gitops docs/roadmap/wikidata-enrichment.md).

@@ -94,7 +94,7 @@ SOURCES = {
                "the register shows two firms",
     "encoder-pairs-labels": "every row an encoder trains on (ml/export_pairs.py over base-pt-v4, "
                             "base-pt-pooled-v4 with vies-pt, hand-labels-v4, hand-labels-r3, "
-                            "register-groups): pair text without identifiers (ml/pair_text.py), "
+                            "register-groups): pair text without identifiers (src/consolidator/ml/pair_text.py), "
                             "label, weight, fold by connected records",
     "encoder-pairs-all": "encoder-pairs-labels plus name-variants",
 }

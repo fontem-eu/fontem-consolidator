@@ -4,8 +4,8 @@ import random
 import pytest
 
 from ml import build_label_set, build_name_variants, nif_holders
-from ml.pair_text import pair_text, side_text
 from ml.folds import component_folds
+from src.consolidator.ml.pair_text import pair_text, side_text
 from src.consolidator.ml.profile import Profile
 
 ZARYS = Profile(
