@@ -45,6 +45,7 @@ from sklearn.inspection import permutation_importance
 from sklearn.metrics import roc_auc_score
 
 from ml import nif_holders
+from ml.folds import FOLDS, component_folds
 from ml.build_label_set import ID_METHODS
 from ml.train import CANDIDATE_FPR, PARAMS, export_trees, sha256, thresholds
 from src.consolidator.ml import model as ml_model
@@ -54,7 +55,6 @@ from src.consolidator.ml.model import FORMAT
 from src.consolidator.ml.profile import Profile
 from src.consolidator.rules.company.ml_match import two_companies_by_name
 
-FOLDS = 5
 #: One mislabelled pair set the automatic line for every country (ml/README.md).
 CORRECTIONS = Path(__file__).with_name("label_corrections.json")
 TRAIN_ONLY = {"synthetic"}
@@ -92,33 +92,6 @@ def corrections() -> set[frozenset[str]]:
     """Pairs of NIFs labelled two companies that are one (label_corrections.json)."""
     with open(CORRECTIONS, encoding="utf-8") as fh:
         return {frozenset(p["numbers"]) for p in json.load(fh)["pairs"]}
-
-
-def component_folds(raw: list[dict]) -> list[int]:
-    """A fold per pair such that no company is in two: pairs that share a
-    record, directly or through others, go together. Folds by side A alone
-    leave 55% of Portugal's B sides in another fold too, which trees over
-    numbers do not notice and a network that reads names can memorise."""
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for r in raw:
-        ids = [f"{r['country']}:{i}" for side in (r["a"], r["b"])
-               for i in (side.get("ref") or side["name"], *side.get("member_ids", ()))]
-        for other in ids[1:]:
-            parent[find(other)] = find(ids[0])
-    roots = [find(f"{r['country']}:{r['a'].get('ref') or r['a']['name']}") for r in raw]
-    folds, size = {}, [0] * FOLDS
-    for root, n in sorted(collections.Counter(roots).items(), key=lambda kv: (-kv[1], kv[0])):
-        folds[root] = size.index(min(size))  # the largest first, each to the emptiest fold
-        size[folds[root]] += n
-    return [folds[root] for root in roots]
 
 
 def _held(a: Profile, b: Profile) -> bool:

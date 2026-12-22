@@ -5,7 +5,7 @@ import pytest
 
 from ml import build_label_set, build_name_variants, nif_holders
 from ml.pair_text import pair_text, side_text
-from ml.train_v4 import component_folds
+from ml.folds import component_folds
 from src.consolidator.ml.profile import Profile
 
 ZARYS = Profile(
