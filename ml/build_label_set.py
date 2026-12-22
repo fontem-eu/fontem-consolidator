@@ -17,6 +17,11 @@ Controls, labels known and identifiers hidden from the labeller:
 
 usage: NEO4J_URI=... python -m ml.build_label_set OUT_DIR [--per-country 100] [--controls 16]
 Writes OUT_DIR/pairs.jsonl (profiles + truth for controls) and OUT_DIR/dossiers/<CC>.txt.
+
+--score-bands 0:0.2=0.15,0.2:0.9=0.4,... draws "similar" pairs by the shipped v4
+model's score instead of by name stratum: reading goes where the model is
+unsure. Each pair keeps its score, its band and how many pairs the band held
+("pool"), so a measure over them can be weighted back to what the rule sees.
 """
 # A dataset builder: dossier lines are long f-strings.
 # One read per country, then the dossiers: linear stages with many locals.
@@ -38,7 +43,8 @@ from rapidfuzz.distance import Levenshtein
 from ml.vat_check import real_vat
 from src.consolidator.ml.cluster import cluster_conflict
 from src.consolidator.ml.context import load_wide_profiles
-from src.consolidator.ml.features import same_name, token_set
+from src.consolidator.ml import model as ml_model
+from src.consolidator.ml.features import FEATURES_V4, in_domain_v2, pair_features_v4, same_name, token_set
 from src.consolidator.ml.profile import Profile
 
 AUTO_DIFFERENT = 150
@@ -115,13 +121,44 @@ def vat_negative(a: Profile, b: Profile) -> bool:
     return bool(va and vb) and all(Levenshtein.distance(x, y) > 2 for x in va for y in vb)
 
 
+def v4_scorer():
+    """The shipped v4 model's probability for two profiles; None outside its domain."""
+    model = ml_model.cached(str(ml_model.DEFAULT_PATH.with_name("company_match_v4.json")))
+    cols = [FEATURES_V4.index(f) for f in model.features]
+
+    def score(a: Profile, b: Profile) -> float | None:
+        if not in_domain_v2(a, b, model.min_token_set, closest=False):
+            return None
+        x = pair_features_v4(a, b)
+        return model.probability([x[i] for i in cols])
+    return score
+
+
+def parse_bands(text: str) -> dict[str, float]:
+    """"0:0.2=0.15,0.2:0.9=0.4" -> {"0:0.2": 0.15, "0.2:0.9": 0.4}."""
+    return {k: float(v) for k, v in (kv.split("=") for kv in text.split(","))}
+
+
+def band_of(score: float | None, bands: dict[str, float]) -> str | None:
+    """The band a score falls in: lower end included, upper end not, 1 in the last."""
+    if score is None:
+        return None
+    for band in bands:
+        lo, hi = map(float, band.split(":"))
+        if lo <= score < hi or score == hi == 1:
+            return band
+    return None
+
+
 async def country_pairs(driver, session, cc: str, per_country: int, n_controls: int,
                         rng: random.Random, *, strata: dict[str, float] | None = None,
-                        exclude: frozenset = frozenset(), anchors_per_pair: int = 6):
+                        exclude: frozenset = frozenset(), anchors_per_pair: int = 6,
+                        bands: dict[str, float] | None = None):
     """Pairs to label, controls and identifier-labelled pairs for one country.
     `strata` overrides STRATA's shares; pairs in `exclude` (frozensets of the
     two gmr_ids, from earlier rounds) are never drawn again."""
-    strata = strata or STRATA
+    strata = bands or strata or STRATA
+    score = v4_scorer() if bands else None
     prefixes = [f"{i:02x}" for i in range(256)]
     rng.shuffle(prefixes)
     anchors, id_pairs = [], []
@@ -159,18 +196,21 @@ async def country_pairs(driver, session, cc: str, per_country: int, n_controls: 
             if vat_negative(pa, pb) or set(pa.identifiers.get("lei", ())) and set(pb.identifiers.get("lei", ())):
                 negatives.append((a, b, kind))
             continue
-        by_kind[kind].append((a, b, kind))
+        if not score:
+            by_kind[kind].append((a, b, kind, {}))
+        elif kind == "similar" and (band := band_of(p := score(pa, pb), bands)):
+            by_kind[band].append((a, b, kind, {"score": round(p, 5), "band": band}))
     picked, uses = [], collections.Counter()
     for kind, share in strata.items():
         pool = by_kind[kind]
         rng.shuffle(pool)
         taken = []
-        for a, b, k in pool:
+        for a, b, k, drawn in pool:
             if len(taken) >= round(per_country * share):
                 break
             if uses[a] < MAX_PER_RECORD and uses[b] < MAX_PER_RECORD:
                 uses.update((a, b))
-                taken.append((a, b, k))
+                taken.append((a, b, k, {**drawn, "pool": len(pool)}))
         picked += taken
     rng.shuffle(negatives)
     controls = [(a, b, kind, "different", "identifier_conflict")
@@ -250,6 +290,7 @@ async def main() -> None:  # pylint: disable=too-many-locals
     strata = ({k: float(v) for k, v in (kv.split("=") for kv in
                                         sys.argv[sys.argv.index("--strata") + 1].split(","))}
               if "--strata" in sys.argv else None)
+    bands = parse_bands(sys.argv[sys.argv.index("--score-bands") + 1]) if "--score-bands" in sys.argv else None
     anchors_per_pair = (int(sys.argv[sys.argv.index("--anchors-per-pair") + 1])
                         if "--anchors-per-pair" in sys.argv else 6)
     exclude = frozenset(
@@ -265,9 +306,10 @@ async def main() -> None:  # pylint: disable=too-many-locals
             async with driver.session(default_access_mode=READ_ACCESS) as session:
                 picked, controls, auto, prof, single = await country_pairs(
                     driver, session, cc, per_country, n_controls, rng, strata=strata,
-                    exclude=exclude, anchors_per_pair=anchors_per_pair)
-            for a, b, kind in picked:
-                records.append({"country": cc, "kind": kind, "control": None, "pa": prof[a], "pb": prof[b]})
+                    exclude=exclude, anchors_per_pair=anchors_per_pair, bands=bands)
+            for a, b, kind, drawn in picked:
+                records.append({"country": cc, "kind": kind, "control": None, "drawn": drawn,
+                                "pa": prof[a], "pb": prof[b]})
             for a, b, kind, truth, method in controls:
                 src = single if truth == "same" else prof
                 records.append({"country": cc, "kind": kind, "control": truth, "method": method,
@@ -297,7 +339,7 @@ async def main() -> None:  # pylint: disable=too-many-locals
         for r in records:
             pid = "lbl-" + hashlib.sha1((r["pa"].member_ids[0] + r["pb"].member_ids[0]).encode()).hexdigest()[:10]
             fh.write(json.dumps({"id": pid, "country": r["country"], "kind": r["kind"], "control": r["control"],
-                                 "method": r.get("method"),
+                                 "method": r.get("method"), **r.get("drawn", {}),
                                  "a": {"ref": r["pa"].member_ids[0], **r["pa"].to_json()},
                                  "b": {"ref": r["pb"].member_ids[0], **r["pb"].to_json()}},
                                 ensure_ascii=False) + "\n")

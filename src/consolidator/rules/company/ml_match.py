@@ -28,6 +28,8 @@ Out of the model's domain, it abstains:
 Off unless settings.ml_match_enabled: prod renders this chart from main.
 """
 
+import re
+
 from src.config import settings
 from src.consolidator.joint_bids import looks_like_consortium
 from src.consolidator.ml import model as ml_model
@@ -38,7 +40,7 @@ from src.consolidator.ml.features import (FEATURES_V4, in_domain_v2, pair_featur
                                           token_set)
 from src.consolidator.ml.profile import Profile, load_profiles
 from src.consolidator.rules.base import Candidate, Decision, Entity, Rule
-from src.consolidator.rules.company.fuzzy import _lucene_sanitize
+from src.consolidator.rules.company.fuzzy import _lucene_sanitize, _numbers_agree
 from src.consolidator.rules.company.legal_forms import name_words
 from src.consolidator.rules.conflict import find_conflict
 
@@ -82,13 +84,41 @@ def two_companies_by_name(a: dict, b: dict) -> str | None:
       Sp. z o.o." runs "Proplasma Sp. z o.o. Sp. K.".
     - "joint_bid": a side names a consortium, which is none of its members and
       may list others the next time.
+    - "numbers_differ": both names carry numbers, and not the same ones:
+      sister companies ("Juvex III" / "Juvex IV"), schools, hospitals, lots.
+      The lines of the 2026-12-21 retraining were drawn by such pairs.
     """
     forms = [name_words(n.get("name") or "", a.get("country"))[1] for n in (a, b)]
     if forms[0] and forms[1] and forms[0] != forms[1]:
         return "legal_forms_differ"
     if looks_like_consortium(a) or looks_like_consortium(b):
         return "joint_bid"
+    names = [n.get("name") or "" for n in (a, b)]
+    numerals = [_roman(n) for n in names]
+    if not _numbers_agree(*names) or all(numerals) and numerals[0] != numerals[1]:
+        return "numbers_differ"
     return None
+
+
+#: II to XXIX written out: sister companies number themselves so ("Juvex IV",
+#: "Meeting Point V"). A lone I is a word in too many languages to count.
+#: Not in fuzzy._numbers: the model's features read that.
+_ONES = ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")
+_ROMAN = frozenset(tens + ones for tens in ("", "X", "XX") for ones in _ONES) - {"", "I"}
+_LETTERS = re.compile(r"[IVX]+")
+
+
+def _roman(name: str) -> frozenset[str]:
+    """Numerals standing alone: not inside a word, an abbreviation ("I.M.")
+    or a compound ("X-Ray"). A plain scan, so no name can make it backtrack."""
+    found = set()
+    for m in _LETTERS.finditer(name):
+        before = name[m.start() - 1] if m.start() else " "
+        after = name[m.end()] if m.end() < len(name) else " "
+        if m.group() in _ROMAN and not (before.isalnum() or before in "._") \
+                and not (after.isalnum() or after in "._-"):
+            found.add(m.group())
+    return frozenset(found)
 
 
 def _pick(values: list[float], cols: list[int]) -> list[float]:

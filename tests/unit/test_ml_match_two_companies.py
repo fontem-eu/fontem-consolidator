@@ -30,6 +30,26 @@ def _nodes(a, b, country):
     return {"name": a, "country": country}, {"name": b, "country": country}
 
 
+@pytest.mark.parametrize("a,b", [
+    ("Meeting Point V, Lda", "Meeting Point IV, Lda"),
+    ("Juvex III – Equipamentos e Serviços, Lda.", "JUVEX IV - EQUIPAMENTOS E SERVIÇOS, LDA"),
+    ("Szkoła Podstawowa nr 2 w Gdyni", "Szkoła Podstawowa nr 12 w Gdyni"),
+    ("Fundo Ponte XXIX, S.A.", "Fundo Ponte XXVIII, S.A."),
+])
+def test_sister_companies_numbered_apart_are_held(a, b):
+    assert two_companies_by_name(*_nodes(a, b, "PRT")) == "numbers_differ"
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Electro Belarmino II, Lda.", "Electro Belarmino II Lda"),
+    ("Med X-Ray Sistemas Médicos", "MED X-RAY SISTEMAS MEDICOS, LDA."),
+    ("Ediprinter II Soluções", "Ediprinter Soluções"),       # one side carries none
+    ("I.M. Comércio, Lda", "IM Comércio Lda"),
+])
+def test_the_same_number_or_none_is_no_difference(a, b):
+    assert two_companies_by_name(*_nodes(a, b, "PRT")) is None
+
+
 @pytest.mark.parametrize("a,b,country", TWO)
 def test_a_company_and_its_partnership_state_two_forms(a, b, country):
     assert two_companies_by_name(*_nodes(a, b, country)) == "legal_forms_differ"
