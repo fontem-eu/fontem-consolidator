@@ -22,8 +22,9 @@ def main() -> None:
     rows, counts = load(80.0, random.Random(83), describe=pair_text, by_component=True)
     with gzip.open(sys.argv[1], "wt", encoding="utf-8") as fh:
         for i, (r, w) in enumerate(zip(rows, weights(rows))):
-            fh.write(json.dumps({"i": i, "a": r["text"][0], "b": r["text"][1], "y": r["y"],
-                                 "w": round(float(w), 4), "fold": r["fold"]}, ensure_ascii=False) + "\n")
+            row = {"i": i, "a": r["text"][0], "b": r["text"][1], "y": r["y"],
+                   "w": round(float(w), 4), "fold": r["fold"]}
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(f"{len(rows)} rows; {dict(counts)}", file=sys.stderr)
 
 
