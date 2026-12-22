@@ -100,14 +100,25 @@ def two_companies_by_name(a: dict, b: dict) -> str | None:
     return None
 
 
-#: II to XX written out: sister companies number themselves so ("Juvex IV",
+#: II to XXIX written out: sister companies number themselves so ("Juvex IV",
 #: "Meeting Point V"). A lone I is a word in too many languages to count.
 #: Not in fuzzy._numbers: the model's features read that.
-_ROMAN = re.compile(r"(?<![\w.])(?=[IVX]{2,}\b|[VX]\b)(X{0,2}(?:IX|IV|V?I{0,3}))(?![\w.-])")
+_ROMAN = frozenset(tens + ones for tens in ("", "X", "XX")
+                   for ones in ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")) - {"", "I"}
+_LETTERS = re.compile(r"[IVX]+")
 
 
 def _roman(name: str) -> frozenset[str]:
-    return frozenset(m for m in _ROMAN.findall(name) if m)
+    """Numerals standing alone: not inside a word, an abbreviation ("I.M.")
+    or a compound ("X-Ray"). A plain scan, so no name can make it backtrack."""
+    found = set()
+    for m in _LETTERS.finditer(name):
+        before = name[m.start() - 1] if m.start() else " "
+        after = name[m.end()] if m.end() < len(name) else " "
+        if m.group() in _ROMAN and not (before.isalnum() or before in "._") \
+                and not (after.isalnum() or after in "._-"):
+            found.add(m.group())
+    return frozenset(found)
 
 
 def _pick(values: list[float], cols: list[int]) -> list[float]:

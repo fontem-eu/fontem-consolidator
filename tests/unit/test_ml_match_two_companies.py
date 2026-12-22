@@ -34,6 +34,7 @@ def _nodes(a, b, country):
     ("Meeting Point V, Lda", "Meeting Point IV, Lda"),
     ("Juvex III – Equipamentos e Serviços, Lda.", "JUVEX IV - EQUIPAMENTOS E SERVIÇOS, LDA"),
     ("Szkoła Podstawowa nr 2 w Gdyni", "Szkoła Podstawowa nr 12 w Gdyni"),
+    ("Fundo Ponte XXIX, S.A.", "Fundo Ponte XXVIII, S.A."),
 ])
 def test_sister_companies_numbered_apart_are_held(a, b):
     assert two_companies_by_name(*_nodes(a, b, "PRT")) == "numbers_differ"
