@@ -97,6 +97,11 @@ SOURCES = {
                             "register-groups): pair text without identifiers (src/consolidator/ml/pair_text.py), "
                             "label, weight, fold by connected records",
     "encoder-pairs-all": "encoder-pairs-labels plus name-variants",
+    "encoder-lines-labels": "fontem-prod Neo4j (read-only), 2026-12-22: 360 pairs ml_company_match finds "
+                            "(the rule itself, 6,000 random anchors), drawn by the served encoder's "
+                            "score band (ml/build_encoder_lines.py); profiles, both models' scores, the "
+                            "band's pool size and a verdict by hand (same / different / unsure, with a "
+                            "note). The served encoder's lines (model 1.1) come from these",
 }
 
 

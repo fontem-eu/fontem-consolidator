@@ -620,6 +620,68 @@ Intel's GPU runtime):
   (`ml/igpu/check_served.py`): largest gap to torch fp32 0.0013, no pair
   crosses a line. The same check runs against the deployed pods.
 
+### The served model's own lines, and either model decides (2026-12-22)
+
+**The first lines did not fit the served model.** They came from the five
+fold models' out-of-fold scores, which reach 8.13. The served model is the
+final one, trained on every label, and its scores stop at 7.82 (torch fp32
+too). So in shadow it never asserted, and its candidate line at 7.502 passed
+pairs it was never meant to. The fold models were not kept.
+
+**New lines, from pairs the final model never saw** (`ml/build_encoder_lines.py`):
+- **Drawn:** 6,000 random prod companies; the rule itself found their
+  candidates and asked the encoder. 45,975 pairs; 14,669 after the identifier
+  vetoes.
+- **Read:** 360 pairs, drawn by the encoder's score band and labelled by hand
+  from the dossiers, blind to scores, under `ml/labelling_brief.md`. 297
+  same, 27 different, 36 unsure. They are in MinIO as `encoder-lines-labels-v1`
+  (release `company-match-encoder-openvino` 1.1).
+
+| encoder score | pairs in the pool | read | same | different | unsure |
+|---|---|---|---|---|---|
+| above 7.78 | 92 | 50 | 48 | 0 | 2 |
+| 7.74-7.78 | 294 | 50 | 47 | 0 | 3 |
+| 7.70-7.74 | 404 | 50 | 47 | 0 | 3 |
+| 7.65-7.70 | 410 | 45 | 39 | 1 | 5 |
+| 7.60-7.65 | 246 | 40 | 32 | 0 | 8 |
+| 7.50-7.60 | 321 | 40 | 29 | 3 | 8 |
+| 7.35-7.50 | 266 | 35 | 28 | 5 | 2 |
+| 7.00-7.35 | 315 | 25 | 20 | 4 | 1 |
+| 5.00-7.00 | 546 | 15 | 7 | 4 | 4 |
+| below 5 | 11,775 | 10 | 0 | 10 | 0 |
+
+- **Context lines: assert above 7.70, propose above 7.60.**
+  - No non-match above 7.70 (142 decided pairs). The 95% bound on the error
+    rate is 2.1%, or 5.6% if every unsure pair were wrong.
+  - Weighted back to the pool, the pairs above 7.60 hold 0.08% of all
+    non-matches, inside the old FP0.1 definition. Above 7.50 they hold 0.33%.
+- **Name-only lines: 7.78 / 7.69.** Only 36 name-only pairs were read, too
+  few for lines of their own, so these keep the cross-validation's offset over
+  context (+0.08 / +0.09).
+- **The encoder's errors** sat between 7.50 and 7.70: two firms sharing a name
+  in different trades, a sole trader and the company founded later, a parent
+  and its subsidiary, and a grouping beside one of its members.
+- **The trees** (recalibrated lines, #531) made none on this sample: 10
+  assertions and 47 proposals, all the same company.
+
+**Either model decides** (owner, 2026-12-22; `mlEncoderDecides`). A pair is
+asserted if the trees or the encoder is past its automatic line, and proposed
+if either is past its candidate line. The identifier vetoes and the
+two-companies holds bind both models. Without an answer from the encoder, the
+trees decide alone. On the 14,669 pairs, before holds:
+
+| | trees alone | either model |
+|---|---|---|
+| asserted | 93 | 785 |
+| proposed | 371 | 781 |
+
+Of the asserted pairs read, 134 are the same company, 0 different and 8 unsure.
+Of the proposed ones, 86 are the same and 1 different.
+- **Volume:** scaled to prod, that is about 0.13 new assertions per company
+  per rotation until the backlog is joined.
+- **Cost:** the encoder is not asked about vetoed pairs, which were 68% of
+  the pool.
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to

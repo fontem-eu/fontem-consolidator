@@ -3,6 +3,7 @@ what it would do are recorded beside what the trees did, and nothing the
 rule decides changes. A dead or slow encoder costs one timeout a minute."""
 import asyncio
 import json
+import math
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -115,6 +116,17 @@ class TestAskEncoder:
         assert all("encoder" not in c.context for c in candidates)
 
 
+def test_a_vetoed_pair_is_never_asked_about():
+    me = Entity("Company", "me", {"gmr_id": "me", "name": ME.name, "country": "POL"})
+    clean, conflicted, hard = _candidates() + [Candidate(
+        Entity("Company", "t3", {"gmr_id": "t3", "name": "Euroimmun Polska", "country": "POL",
+                                 "vat": "PL5250000009"}), {"ml_probability": 0.5})]
+    conflicted.context["ml_cluster_conflict"] = "vat"
+    me.properties["vat"] = "PL6481997718"
+    assert not ml_match.vetoed(me, clean)
+    assert ml_match.vetoed(me, conflicted) and ml_match.vetoed(me, hard)
+
+
 def _shadowed(score, a="Straumann Aktiebolag", b="Straumann AB", country="SWE",
               regime="context"):
     entity = Entity("Company", "A", {"name": a, "country": country})
@@ -177,6 +189,74 @@ class TestResolveInShadow:
             decision = asyncio.run(MlCompanyMatch().resolve(entity, candidate))
         assert "encoder_would" not in decision.details
         record.assert_not_awaited()
+
+
+@pytest.fixture(name="decides")
+def _decides(monkeypatch):
+    monkeypatch.setattr(settings, "ml_match_pooling", True)
+    monkeypatch.setattr(settings, "ml_match_wide", True)
+    monkeypatch.setattr(settings, "ml_encoder_decides", True)
+
+
+def _tree_flag_probability() -> float:
+    """A trees' probability between its candidate and automatic lines (context)."""
+    th = ml_match._model().thresholds["context"]  # pylint: disable=protected-access
+    return (th.candidate + th.auto) / 2
+
+
+@pytest.mark.usefixtures("decides")
+class TestEitherModelDecides:
+    """Owner, 2026-12-22: assert if either model is past its automatic line,
+    propose if either is past its candidate line."""
+
+    @staticmethod
+    def _decide(score, p=0.01, **names):
+        entity, candidate = _shadowed(score, **names)
+        candidate.context["ml_probability"] = p
+        record = AsyncMock()
+        with patch.object(audit, "record_shadow", record):
+            decision = asyncio.run(MlCompanyMatch().resolve(entity, candidate))
+        record.assert_not_awaited()          # the decision log holds both opinions now
+        return decision
+
+    def test_the_encoder_alone_past_its_automatic_line_asserts(self):
+        decision = self._decide(8.0)
+        assert decision.action == "merge"
+        assert decision.details["decided_by"] == ["encoder"]
+        assert decision.details["encoder_threshold"] == LINES["context"]["auto"]
+        assert decision.confidence == pytest.approx(1 / (1 + math.exp(-8.0)))
+
+    def test_the_encoder_alone_past_its_candidate_line_proposes(self):
+        decision = self._decide(7.7)
+        assert decision.action == "flag" and decision.details["decided_by"] == ["encoder"]
+        assert decision.details["encoder_threshold"] == LINES["context"]["candidate"]
+
+    def test_the_trees_alone_still_propose(self):
+        decision = self._decide(1.0, p=_tree_flag_probability())
+        assert decision.action == "flag" and decision.details["decided_by"] == ["trees"]
+        assert decision.confidence == _tree_flag_probability()
+
+    def test_both_past_their_candidate_lines_are_named(self):
+        decision = self._decide(7.7, p=_tree_flag_probability())
+        assert decision.action == "flag"
+        assert decision.details["decided_by"] == ["trees", "encoder"]
+
+    def test_neither_past_a_line_is_nothing(self):
+        decision = self._decide(1.0)
+        assert decision.action == "noop" and decision.details["decided_by"] == []
+        assert decision.confidence == 0.0
+
+    def test_two_companies_by_name_are_proposed_whoever_is_sure(self):
+        decision = self._decide(9.0, a="Proplasma Sp. z o.o.", b="Proplasma Sp. z o. o. Sp.k.",
+                                country="POL")
+        assert decision.action == "flag"
+        assert decision.details["held_for_review"] == "legal_forms_differ"
+
+    def test_an_identifier_conflict_stops_the_encoder_too(self):
+        entity, candidate = _shadowed(9.0)
+        candidate.context["ml_cluster_conflict"] = "vat"
+        decision = asyncio.run(MlCompanyMatch().resolve(entity, candidate))
+        assert decision.action == "noop" and decision.details["skipped"] == "cluster_id_conflict"
 
 
 class _Cursor:
