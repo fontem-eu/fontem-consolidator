@@ -480,6 +480,87 @@ The line still rests on one pair (the next highest negative). Redrawing the
 negatives at random moves Portugal's asserted share between 14% and 34%, so read
 it as an order of magnitude.
 
+## A language model beside the trees (2026-12-21/22; experiment, nothing shipped)
+
+The owner asked whether a fine-tuned multilingual transformer reads pairs
+better than the trees. It reads the names and contract titles as text
+(`ml/pair_text.py`): no identifier, and numbers or e-mail addresses typed into
+a name are taken out. Trained on rented GPUs (`ml/gpu/verda.py`,
+`ml/gpu/train_encoder.py`), compared on the same pairs (`ml/compare_encoder.py`,
+`ml/experiments/either_model.py`).
+
+**Three things changed how every model is measured:**
+- *Folds by connected records* (`train_v4.component_folds`): by side A alone,
+  55% of Portugal's B sides also sat in another fold. Like for like, the trees
+  find 14.0% / 46.9% of matches (outside Portugal / in it), not 18.9 / 56.7.
+- *Portuguese non-matches must be two firms on the VAT register*
+  (`--holders`, `ml/nif_holders.py`): of the 100 highest-scoring BASE
+  "different" pairs, about half had an invalid number or one held by an
+  unrelated firm. 10,502 of 19,715 are shown to be two firms; the rest are
+  left out. Only then do real namesakes draw the lines.
+- *Pairs held for review do not draw the automatic line*: different legal
+  forms, a consortium, and now names numbered apart ("Juvex III" / "IV",
+  `numbers_differ`), which drew it once the labels were clean.
+
+**Data added:** 960 hand labels of round 3, drawn by the trees' score in 29
+countries (`build_label_set --score-bands`; the labelling agents of 19
+countries were stopped by a safeguard, so 10 countries hold them); 209 pairs
+from the 35 company groups checked against the registers; ~8,000 matches and
+as many lookalikes from names written beside one VAT number
+(`ml/build_name_variants.py`, used in the "all" variants).
+
+**Results** (strict folds, clean labels; found = past the candidate line,
+asserted = past the automatic one; outside Portugal, the same 1,228 matches
+and 2,563 reliable non-matches for every row; 95% bootstrap intervals with the
+lines fixed):
+
+| model (size), trained on | AUC | found | asserted |
+|---|---|---|---|
+| trees (v4 recipe), hand labels | 0.948 | 14.6% (11.2-18.3) | 7.8% (5.4-10.8) |
+| trees, + name pairs | 0.949 | 10.8% (8.0-14.0) | 4.8% (3.0-7.0) |
+| E5 base (0.28B), + name pairs | 0.974 | 18.3% | 6.4% |
+| E5 large (0.56B), + name pairs | 0.975 | 34.0% | 12.3% |
+| XLM-R base (0.28B), + name pairs | 0.976 | 29.0% | 2.5% |
+| mDeBERTa base (0.28B), + name pairs | 0.983 | 38.4% (32.5-44.6) | 6.3% (3.9-8.9) |
+| **mDeBERTa base, hand labels** | **0.979** | **51.3% (44.4-57.8)** | **11.5% (8.2-15.1)** |
+
+In Portugal mDeBERTa (hand labels) finds 62.6% and asserts 25.7%, the trees
+55.5% and 40.1%: the encoder proposes more and asserts less there.
+
+- *Name pairs rank slightly better and do worse at the lines*, for the trees
+  and mDeBERTa alike: they lift the few namesakes that draw the lines.
+- *Size did not pay*: the large E5 is twice as slow on a CPU for no better
+  ranking.
+- *Score in full precision*: in bfloat16 the top 5,000 took 13 distinct values
+  and the lines tied (the first two runs' lines are void and left out).
+
+**Assert when either model is past its automatic line, propose when either
+is past its candidate line** (trees + mDeBERTa on hand labels): outside
+Portugal 58.7% found and 18.7% asserted, in Portugal 79.7% and 52.5% (with
+the name-pair mDeBERTa: 43.1 / 10.5 and 76.3 / 48.8). Lines drawn on every
+negative let none through by construction. Drawn on one half of them (by fold
+parity) and counted on the other, the automatic line let 3 of 1,024 and 0 of
+1,539 non-matches through abroad, 3 of 4,160 and 0 of 6,134 in Portugal; five
+of the six were the encoder's. The candidate line let through 5 + 2 abroad
+and 7 + 4 in Portugal. The automatic line rests on the one or two highest
+negatives: with the lines drawn on one half, the share asserted abroad was
+41.4%, and 18.8% with the other half. Expect one to three false assertions per
+thousand non-matches until a prod sample is read.
+
+**Model kept:** mDeBERTa base trained on every hand label, 3 epochs, max 192
+tokens, fp16 (557 MB, sha256 `9c248726…94c7`), in
+`/config/ml-work/round-3/gpu3/final_mdeberta/model`, not yet in MinIO. Its
+lines come from the out-of-fold scores (logits; context: auto 7.890,
+candidate 7.502; name_only: 7.971 / 7.597), as the trees' do. Serving cost,
+estimated from the timings of the size on the workspace CPU (4 threads, 180 /
+394 ms a pair at 128 / 256 tokens) and two orders a pair: about 0.5 s a pair,
+1.3 to 21 hours a day for the 9,668-150,460 pairs the trees propose. It is a
+second opinion on proposals, not a scorer for every candidate.
+
+**Cost:** three Verda sessions, about €10 of GPU time: an L40S (the first
+delete call did nothing, so it ran past its jobs), then 2.2 h and 1.2 h on an
+A100 40GB at $1.73/h (815 pairs/s training a base model, 403 for mDeBERTa).
+
 # company-same-name — model card (v1, shipped off)
 
 The counterpart for the pairs company-match abstains on: two names that fold to
