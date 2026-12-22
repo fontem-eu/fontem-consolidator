@@ -103,8 +103,8 @@ def two_companies_by_name(a: dict, b: dict) -> str | None:
 #: II to XXIX written out: sister companies number themselves so ("Juvex IV",
 #: "Meeting Point V"). A lone I is a word in too many languages to count.
 #: Not in fuzzy._numbers: the model's features read that.
-_ROMAN = frozenset(tens + ones for tens in ("", "X", "XX")
-                   for ones in ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")) - {"", "I"}
+_ONES = ("", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX")
+_ROMAN = frozenset(tens + ones for tens in ("", "X", "XX") for ones in _ONES) - {"", "I"}
 _LETTERS = re.compile(r"[IVX]+")
 
 
