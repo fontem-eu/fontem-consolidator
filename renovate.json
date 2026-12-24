@@ -19,15 +19,15 @@
   "customManagers": [
     {
       "customType": "regex",
-      "fileMatch": [
-        "/tests/integration/conftest\\.py$/"
-      ],
       "matchStrings": [
         "neo4j:(?<currentValue>[^@\"\\s]+)\"?\\s*\"?@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "depNameTemplate": "neo4j",
       "datasourceTemplate": "docker",
-      "versioningTemplate": "docker"
+      "versioningTemplate": "docker",
+      "managerFilePatterns": [
+        "/(^|/)tests/integration/conftest\\.py$/"
+      ]
     }
   ]
 }
