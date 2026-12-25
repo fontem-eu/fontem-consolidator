@@ -14,6 +14,6 @@ loguru==0.8.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
 httpx==0.29.0
-prometheus-client==0.26.0
+prometheus-client==0.27.0
 rapidfuzz==3.14.7
 tzdata==2026.6
