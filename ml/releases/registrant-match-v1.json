@@ -1,0 +1,53 @@
+{
+  "name": "registrant-match",
+  "version": "1",
+  "files": [
+    {
+      "file": "registrant_match_v1.json",
+      "sha256": "297a8826b7dc1950d763de923912ddc918ab7139d94e8dc772de31720fc836b4",
+      "bytes": 483336,
+      "object": "s3://ml-datasets/registrant-match/v1/registrant_match_v1.json"
+    },
+    {
+      "file": "lobbying-pool-v1.jsonl.gz",
+      "sha256": "9f2331f84c16ffbbe6eb8879789be29a94cccf84e2181ae6afb38ef1f1a786a9",
+      "bytes": 17422256,
+      "rows": 17390,
+      "source": "fontem-prod Neo4j (read-only), 2026-12-26: every EU Transparency Register registrant still registered and not a self-employed individual, with its candidate pool (`python -m src.consolidator.lobbying --dump`, before the registrants' records were on the graph)",
+      "object": "s3://ml-datasets/registrant-match/v1/lobbying-pool-v1.jsonl.gz"
+    },
+    {
+      "file": "lobbying-cases-v1.jsonl.gz",
+      "sha256": "ccf6e2fe06497a63d9d79fcd24958fc73195b57e99fe12d2de75c89718feb061",
+      "bytes": 165407,
+      "rows": 1200,
+      "source": "labelling cases of round r1 (ml/lobbying_dossiers.py): 1,200 registrants drawn by stratum (a candidate of the exact name or not; strata.json in the manifest's notes); a registrant and up to six candidates, by letter",
+      "object": "s3://ml-datasets/registrant-match/v1/lobbying-cases-v1.jsonl.gz"
+    },
+    {
+      "file": "lobbying-labels-v1.jsonl.gz",
+      "sha256": "42fc46f66e87d9d72d23a0880173e22eb4219baa2d118b27b6c1ebbb7dfbee03",
+      "bytes": 44234,
+      "rows": 1200,
+      "source": "hand labels of those cases (ml/lobbying_labelling_brief.md), one line a case",
+      "object": "s3://ml-datasets/registrant-match/v1/lobbying-labels-v1.jsonl.gz"
+    },
+    {
+      "file": "lobbying-audit-cases-v1.jsonl.gz",
+      "sha256": "a86fb93fb6bddd2b20142106ce55e0aadb2e57240c5631f30a55aa0544dfac13",
+      "bytes": 44490,
+      "rows": 300,
+      "source": "held-out audit: 300 registrants a first model asserted a link for, never in r1, shown blind as in r1 (the asserted ids alongside); not trained on",
+      "object": "s3://ml-datasets/registrant-match/v1/lobbying-audit-cases-v1.jsonl.gz"
+    },
+    {
+      "file": "lobbying-audit-labels-v1.jsonl.gz",
+      "sha256": "c16983607550a7e9fff8e35463985cc241ff456778cf95da70e04d7e700fa1fe",
+      "bytes": 12599,
+      "rows": 300,
+      "source": "hand labels of the audit cases, as r1's; the shipped lane asserts 360 links on them, none wrong",
+      "object": "s3://ml-datasets/registrant-match/v1/lobbying-audit-labels-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

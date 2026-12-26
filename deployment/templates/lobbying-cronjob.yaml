@@ -1,0 +1,87 @@
+{{- /*
+The lobbying job (src/consolidator/lobbying): each organisation of the EU
+Transparency Register, a record fontem-api's etl-eu-lobbying minted (its entry
+filed under it), linked to the company it is. The model decides among the
+registrant's shortlist; assertions go out as AssertSameAs events through the
+engine's own actions (settled pairs left alone, class conflicts proposed),
+proposals as SAME_AS_CANDIDATE for the review queue.
+
+write false (the default) is a dry run: READ_ACCESS sessions only, counts in
+the log. With write the job needs the event log, so EVENTS_DATABASE_URL is
+always set here, whatever eventEmitEnabled says.
+*/}}
+{{- $lobbying := .Values.lobbying | default dict -}}
+{{- if $lobbying.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: consolidator-lobbying
+  labels:
+    app: consolidator-lobbying
+    component: lobbying
+spec:
+  suspend: {{ $lobbying.suspended | default false }}
+  schedule: {{ $lobbying.schedule | default "15 7 * * 1" | quote }}
+  {{- /* A run missed by more than an hour waits for the next day (see the cover job). */}}
+  startingDeadlineSeconds: {{ $lobbying.startingDeadlineSeconds | default 3600 }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ $lobbying.deadlineSeconds | default 7200 }}
+      backoffLimit: 3
+      template:
+        metadata:
+          labels:
+            app: consolidator-lobbying
+            component: lobbying
+          annotations:
+            linkerd.io/inject: disabled
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: regcred
+          containers:
+            - name: lobbying
+              image: contribute.void42.internal/fontem/fontem-consolidator:{{ .Values.version }}
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "src.consolidator.lobbying"{{ if $lobbying.write }}, "--write"{{ end }}]
+              env:
+                - name: CONSOLIDATOR_NEO4J_URI
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_URI
+                - name: CONSOLIDATOR_NEO4J_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_USER
+                - name: CONSOLIDATOR_NEO4J_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_PASSWORD
+                - name: EVENTS_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fontem-postgres-credentials
+                      key: EVENTS_DATABASE_URL
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: {{ $lobbying.memRequest | default "512Mi" }}
+                limits:
+                  cpu: "1"
+                  memory: {{ $lobbying.memLimit | default "2Gi" }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}
