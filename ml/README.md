@@ -1013,9 +1013,15 @@ Measured (2026-12-26):
 | r2 model on r3 (held out, every assertion) | 502 | 492 | 0 |
 | final model, out of fold by issuer | 1,239 | 692 | 0 |
 | final model over the population | 2,249 | 714 | (all hand-checked) |
+| shadow run on prod's records (2026-12-26) | 2,268 | 702 | 0 (692 by label, 10 by hand) |
 
-Zero wrong in 692 bounds the share of false links below 0.43% (95%); the 714 links on
-today's records were each checked by a label (or by hand for 2). New records (next year's
+Zero wrong in 692 bounds the share of false links below 0.43% (95%); the 702 links the
+lane asserts on prod's records were each checked, by a label or by hand. The shadow run
+added two rules: a holder named as its issuer is never asserted (VISIODENT's table, filed
+under its holding), and a lookalike counts from odds of 0.3 (a bare "Amundi" beside
+Amundi SA and Amundi Group). One link is a judgement: "Bpifrance Investissements
+(Innobio)" to Bpifrance Investissement, the management company that holds the fund's
+shares (an FCPR has no legal personality). New records (next year's
 reports) are where the residual risk is. Recall: 55% of the records that have a company in
 the graph get it asserted; 837 more links are proposed for review, 92% of them right on r2.
 

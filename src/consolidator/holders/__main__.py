@@ -33,6 +33,7 @@ from src.consolidator.neo4j.client import close_driver, get_driver
 MODEL = ml_model.DEFAULT_PATH.with_name("shareholder_match_v1.json")
 #: Records read for their pools at once.
 CHUNK = 200
+_DONE = {deciding.ASSERT: "asserted", deciding.PROPOSE: "proposed"}
 
 
 def judged(record, tree_model) -> tuple[list[deciding.Decision], dict]:
@@ -59,7 +60,7 @@ async def _one(driver, d: dict, tree_model, opts: argparse.Namespace,
     record = graph.to_record(d)
     decisions, said = judged(record, tree_model)
     counts = collections.Counter({"records": 1})
-    counts.update(f"{x.action}ed" for x in decisions)
+    counts.update(_DONE[x.action] for x in decisions)
     if report is not None:
         report.write(json.dumps(said, default=str) + "\n")
     if opts.write and decisions:

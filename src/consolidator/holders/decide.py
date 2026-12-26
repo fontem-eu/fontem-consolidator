@@ -30,14 +30,16 @@ Never asserted, whatever the score (vetoes):
   "Allianz", "Legendre Holding 19" not "Holding 19", "CRH Europe Holding BV"
   not "CRH EUROPE BV" (its parent, maybe);
 - a place or a fund's part in the holder's brackets the candidate does not
-  bear: "Kingdom Hotels (Europe) LLC", "BlueBay Value Recovery (Master) Fund".
+  bear: "Kingdom Hotels (Europe) LLC", "BlueBay Value Recovery (Master) Fund";
+- a holder named as its issuer: its own shares, or an issuer link that is wrong
+  ("GROUPE VISIODENT" in the table of VISIODENT, filed under its holding).
 
 Nor is anything asserted for a record when:
 - two tied candidates over ``auto`` are not one company held twice (one name,
   legal forms aside, no two countries, no two families of legal forms:
   "Barclays Global Investors Ltd" and "... AG" are two);
 - a **lookalike** stands beside the chosen one: another candidate whose words
-  are as alike (within RUNNER_UP) and that the model gives even odds at least
+  are as alike (within RUNNER_UP) and that the model gives LOOKALIKE_ODDS at least
   ("Crédit Mutuel Equity" beside "Crédit Mutuel Equity SCR");
 - the holder is named without a legal form and BRAND differently named
   companies of its pool bear all its words: a group's name ("Crédit Suisse",
@@ -103,6 +105,8 @@ def vetoed(record: Record, candidate: Candidate, x: list[float]) -> str | None:
         ("holder_more_specific", bool(more_specific(list(record.names), candidate))),
         ("bracket", bracket_clash(list(record.names), candidate)),
         ("candidate_more_specific", bool(less_specific(list(record.names), candidate))),
+        ("issuer_name", bool(record.issuer_name) and
+         any(core(n) == core(record.issuer_name) for n in record.names)),
     )
     return next((why for why, holds in checks if holds), None)
 
@@ -130,7 +134,7 @@ def brand(record: Record, x: dict[str, list[float]]) -> bool:
 
 
 #: The model's odds a lookalike needs to count.
-LOOKALIKE_ODDS = 0.5
+LOOKALIKE_ODDS = 0.3
 #: Differently named companies of a pool that bear all of a form-less name's words: a group.
 BRAND = 6
 #: A share of the holder's words over this is all of them.
@@ -140,7 +144,7 @@ WHOLE = 0.999
 def lookalikes(chosen: list[Candidate], short: list[Candidate], x: dict[str, list[float]],
                scores: dict[str, float]) -> list[Candidate]:
     """The shortlist's candidates whose words are about as alike as a chosen one's, that the
-    model gives even odds at least, and that are not it held twice."""
+    model gives LOOKALIKE_ODDS at least, and that are not it held twice."""
     out = []
     for c in chosen:
         least = x[c.gmr_id][_AT["n_set"]] - RUNNER_UP
