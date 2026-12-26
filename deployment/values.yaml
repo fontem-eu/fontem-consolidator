@@ -44,3 +44,10 @@ holders:
   suspended: false
   write: false
   schedule: "45 9 * * *"
+# The lobbying job (templates/lobbying-cronjob.yaml), after fontem-api's weekly
+# etl-eu-lobbying (Mondays 05:00). Off by default; write: false is a read-only dry run.
+lobbying:
+  enabled: false
+  suspended: false
+  write: false
+  schedule: "15 7 * * 1"

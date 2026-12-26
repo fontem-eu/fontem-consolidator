@@ -31,6 +31,20 @@ SOURCES = {
                    "gives it from the graph since)",
     "holder-cases": "labelling cases of rounds r1-r4 (ml/holder_dossiers.py): a record and the "
                     "six candidates shown, by letter",
+    "lobbying-pool": "fontem-prod Neo4j (read-only), 2026-12-26: every EU Transparency Register "
+                     "registrant still registered and not a self-employed individual, with its "
+                     "candidate pool (`python -m src.consolidator.lobbying --dump`, before the "
+                     "registrants' records were on the graph)",
+    "lobbying-cases": "labelling cases of round r1 (ml/lobbying_dossiers.py): 1,200 registrants "
+                      "drawn by stratum (a candidate of the exact name or not; strata.json in the "
+                      "manifest's notes); a registrant and up to six candidates, by letter",
+    "lobbying-labels": "hand labels of those cases (ml/lobbying_labelling_brief.md), "
+                       "one line a case",
+    "lobbying-audit-cases": "held-out audit: 300 registrants a first model asserted a link for, "
+                            "never in r1, shown blind as in r1 (the asserted ids alongside); "
+                            "not trained on",
+    "lobbying-audit-labels": "hand labels of the audit cases, as r1's; the shipped lane asserts "
+                             "360 links on them, none wrong",
     "holder-labels": "hand labels of those cases (ml/holder_labelling_brief.md), one line a case "
                      "and labeller (labels-NN, a second labeller labels-NNb)",
     "base-pt": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); "
