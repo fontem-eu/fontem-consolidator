@@ -11,8 +11,8 @@ Its pool, loose on purpose (the model decides, not the pool):
 
 - by name: companies whose cleaned name (``name_clean``, apoc.text.clean) is the
   registrant's, in any country;
-- by text: the ``search_company`` full-text index, the best overall and the best of the
-  registrant's country;
+- by text: the ``search_company`` full-text index, the best of the registrant's country
+  (a company of another country is never asserted: decide.py);
 - by Wikidata: companies linked to the Wikidata item the registrant is linked to;
 - the company the register entry is filed under today, if it is not the record.
 
@@ -38,7 +38,8 @@ _NAMESPACE = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
 #: Persons: the register's self-employed individuals get no record (owner, 2026-12-25:
 #: people are not identified).
 PERSONS = "Self-employed individuals"
-TEXT_ANY, TEXT_COUNTRY, TEXT_WIDE = 10, 10, 200
+#: Full-text hits kept, of so many read before the country filter.
+TEXT_COUNTRY, TEXT_WIDE = 10, 200
 TIMEOUT = 80
 
 
@@ -132,25 +133,33 @@ async def records(driver: AsyncDriver, only: set[str] | None = None) -> list[dic
     return list(out.values())
 
 
-async def pool(driver: AsyncDriver, rec: dict) -> dict[str, dict]:
-    """{gmr_id: how it was found} for one registrant."""
-    found: dict[str, dict] = defaultdict(dict)
+async def _by_name(driver: AsyncDriver, rec: dict, found: dict) -> None:
     names = [n for n in (rec["name"], rec.get("name_latin")) if n]
     for r in await _rows(driver, BY_NAME, names=names):
         found[r["gmr_id"]]["exact"] = True
+
+
+async def _by_text(driver: AsyncDriver, rec: dict, found: dict) -> None:
     query = lucene(rec["name"])
-    if query:
-        for country, keep, limit in ((None, TEXT_ANY, TEXT_ANY),
-                                     (rec.get("country"), TEXT_COUNTRY, TEXT_WIDE)):
-            if keep == TEXT_COUNTRY and not country:
-                continue
-            for r in await _rows(driver, TEXT, text=query, country=country, keep=keep,
-                                 limit=limit):
-                found[r["gmr_id"]]["ft"] = max(found[r["gmr_id"]].get("ft", 0.0), r["score"])
+    if not query or not rec.get("country"):
+        return
+    for r in await _rows(driver, TEXT, text=query, country=rec["country"], keep=TEXT_COUNTRY,
+                         limit=TEXT_WIDE):
+        found[r["gmr_id"]]["ft"] = max(found[r["gmr_id"]].get("ft", 0.0), r["score"])
+
+
+async def _by_wiki(driver: AsyncDriver, rec: dict, found: dict) -> None:
     for item in rec.get("wiki") or []:
-        qid = item.split("|")[0]
-        for r in await _rows(driver, BY_WIKI, qid=qid):
+        for r in await _rows(driver, BY_WIKI, qid=item.split("|")[0]):
             found[r["gmr_id"]]["via_wiki"] = r["method"] or ""
+
+
+async def pool(driver: AsyncDriver, rec: dict) -> dict[str, dict]:
+    """{gmr_id: how it was found} for one registrant."""
+    found: dict[str, dict] = defaultdict(dict)
+    await _by_name(driver, rec, found)
+    await _by_text(driver, rec, found)
+    await _by_wiki(driver, rec, found)
     if rec.get("filed_to"):
         found[rec["filed_to"]]["filed"] = True
     found.pop(rec["record"], None)

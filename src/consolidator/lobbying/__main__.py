@@ -91,17 +91,22 @@ async def _one(driver, d: dict, tree_model, opts: argparse.Namespace,
     return counts
 
 
-async def run(opts: argparse.Namespace, report) -> dict[str, int]:
-    """The job: every registrant (or those asked for), chunk by chunk."""
+def read_dump(path: str, only: set[str] | None) -> list[dict]:
+    """A dump's registrants (those of ``only``), each with its pool."""
+    with open(path, encoding="utf-8") as fh:
+        rows = [json.loads(line) for line in fh if line.strip()]
+    return [d for d in rows if not only or d["tr_id"] in only]
+
+
+async def run(opts: argparse.Namespace, report, dumped: list[dict] | None = None) -> dict[str, int]:
+    """The job: every registrant (or those asked for), chunk by chunk; ``dumped``: decide on
+    those instead of the graph's."""
     tree_model = None if opts.dump else ml_model.load(opts.model or MODEL)
     only = set(opts.only.split(",")) if opts.only else None
     totals: collections.Counter = collections.Counter()
-    if opts.pool:
-        with open(opts.pool, encoding="utf-8") as fh:
-            for line in fh:
-                d = json.loads(line)
-                if not only or d["tr_id"] in only:
-                    totals.update(await _one(None, d, tree_model, opts, report))
+    if dumped is not None:
+        for d in dumped:
+            totals.update(await _one(None, d, tree_model, opts, report))
         return dict(totals)
     driver = await get_driver()
     try:
@@ -134,10 +139,12 @@ def main(argv: list[str] | None = None) -> None:
     opts = parser.parse_args(argv)
     if opts.write and (opts.dump or opts.pool):
         parser.error("--write reads the graph and decides: leave out --dump and --pool")
+    dumped = read_dump(opts.pool, set(opts.only.split(",")) if opts.only else None) \
+        if opts.pool else None
     path = opts.dump or opts.report
     with (open(path, "w", encoding="utf-8") if path else open("/dev/null", "w",
                                                                encoding="utf-8")) as report:
-        totals = asyncio.run(run(opts, report if path else None))
+        totals = asyncio.run(run(opts, report if path else None, dumped))
     logger.info("lobbying: done {t}", t=totals)
     print(json.dumps(totals))
     sys.exit(0)

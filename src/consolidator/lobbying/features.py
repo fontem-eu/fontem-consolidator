@@ -326,49 +326,79 @@ def _wiki(props: dict) -> dict[str, str]:
     return out
 
 
-def _candidate(c: Candidate, r: _Registrant, record: Record) -> list[float]:
-    p = c.props
+def _names_part(c: Candidate, r: _Registrant, record: Record) -> list[float]:
     names = compare(r.names, c.names())
-    cand_place = places.of(p, record.country) if record.country else places.Places()
-    known = bool(cand_place.areas or cand_place.towns)
-    sites = {domain(s) for s in p.get("websites") or ()} - {None}
-    cand_qids = _wiki(p)
-    plain_name = plain(c.name)
-    cand_forms = families(c.name)
-    created, registered = _year(p.get("created")), _year(record.registered)
+    own = core(record.names[0]).split()
     return [
         float(names.exact), names.set, names.sort, names.partial, names.jaccard,
         names.cover_registrant, names.cover_candidate, float(names.acronym), float(names.alias),
         float(names.extra_registrant), float(names.extra_candidate), float(names.first_word),
-        float(len(core(record.names[0]).split())),
-        float(not set(core(record.names[0]).split()) - _GENERIC),
+        float(len(own)), float(not set(own) - _GENERIC),
         float(len(r.acronym) >= 3 and any(core(n).replace(" ", "") == r.acronym
                                           for n in c.names())),
-        # competition: filled in by features()
-        NAN, NAN, NAN, NAN, NAN,
-        _flag(c.country == record.country if c.country and record.country else None),
-        _flag(bool(r.code) and r.code in _codes(p) if r.code and _codes(p) else None),
-        _flag(r.town in _towns(p) if r.town and _towns(p) else None),
-        _flag(bool(r.place.areas & cand_place.areas) if r.place.areas and cand_place.areas
-              else None),
-        float(places.far_apart(r.place, cand_place)), float(known),
-        _flag(r.site in sites if r.site and sites else None),
-        float(bool(set(r.qids) & set(cand_qids))),
-        float(any(r.qids.get(q, "").startswith("exact") and cand_qids[q].startswith("exact")
-                  for q in set(r.qids) & set(cand_qids))),
-        float(bool(r.qids and cand_qids and not set(r.qids) & set(cand_qids))),
+    ]
+
+
+def _known(value: bool, *sides) -> float:
+    """``value`` when every side is known, NaN otherwise."""
+    return float(value) if all(sides) else NAN
+
+
+def _places_part(c: Candidate, r: _Registrant, record: Record) -> list[float]:
+    p = c.props
+    there = places.of(p, record.country) if record.country else places.Places()
+    codes, towns = _codes(p), _towns(p)
+    return [
+        _known(c.country == record.country, c.country, record.country),
+        _known(r.code in codes, r.code, codes),
+        _known(r.town in towns, r.town, towns),
+        _known(bool(r.place.areas & there.areas), r.place.areas, there.areas),
+        float(places.far_apart(r.place, there)), float(bool(there.areas or there.towns)),
+    ]
+
+
+def _wiki_part(c: Candidate, r: _Registrant) -> list[float]:
+    sites = {domain(s) for s in c.props.get("websites") or ()} - {None}
+    theirs = _wiki(c.props)
+    shared = set(r.qids) & set(theirs)
+    return [
+        _known(r.site in sites, r.site, sites),
+        float(bool(shared)),
+        float(any(r.qids[q].startswith("exact") and theirs[q].startswith("exact")
+                  for q in shared)),
+        float(bool(r.qids and theirs and not shared)),
+    ]
+
+
+def _candidate_part(c: Candidate) -> list[float]:
+    p = c.props
+    plain_name = plain(c.name)
+    return [
         float(bool(p.get("lei"))), float(bool(p.get("register"))), float(bool(p.get("vat"))),
         float(minted(p)), _flag(p.get("active")), _log(p.get("twins")), _log(p.get("contracts")),
         _log(p.get("filings")), _log(p.get("children")), _log(p.get("parents")),
         float(bool(_ASSOCIATION.search(plain_name))), float(bool(_COMPANY_FORM.search(plain_name))),
-        *(float(_CATEGORIES.get(record.category or "") == k) for k in (
-            "r_company", "r_association", "r_ngo", "r_academic", "r_public", "r_consultancy",
-            "r_think_tank")),
+    ]
+
+
+def _registrant_part(c: Candidate, r: _Registrant, record: Record) -> list[float]:
+    category = _CATEGORIES.get(record.category or "")
+    created, registered = _year(c.props.get("created")), _year(record.registered)
+    return [
+        *(float(category == k) for k in ("r_company", "r_association", "r_ngo", "r_academic",
+                                         "r_public", "r_consultancy", "r_think_tank")),
         float(bool(_COMPANY_FORM.search(plain(record.form)))),
         float(bool(_ASSOCIATION.search(plain(record.form)))),
-        float(form_clash(r.forms, cand_forms)),
+        float(form_clash(r.forms, families(c.name))),
         created - registered if not math.isnan(created) and not math.isnan(registered) else NAN,
     ]
+
+
+def _candidate(c: Candidate, r: _Registrant, record: Record) -> list[float]:
+    # competition (NaN here) is filled in by features()
+    return [*_names_part(c, r, record), NAN, NAN, NAN, NAN, NAN,
+            *_places_part(c, r, record), *_wiki_part(c, r), *_candidate_part(c),
+            *_registrant_part(c, r, record)]
 
 
 _C = FEATURES.index("c_alike")
@@ -379,7 +409,7 @@ def features(record: Record) -> dict[str, list[float]]:
     r = _registrant(record)
     rows = {c.gmr_id: _candidate(c, r, record) for c in record.candidates}
     sets = {g: x[FEATURES.index("n_set")] for g, x in rows.items()}
-    exact = sum(x[0] == 1.0 for x in rows.values())
+    exact = sum(x[0] > 0.5 for x in rows.values())
     ranked = sorted(sets.values(), reverse=True)
     for g, x in rows.items():
         mine = sets[g]
@@ -399,10 +429,10 @@ def prescore(record: Record, c: Candidate, x: list[float]) -> float:
     """How a candidate ranks for the shortlist a labeller sees and the model scores."""
     del record
     return (x[0] * 2 + x[FEATURES.index("n_set")] + x[FEATURES.index("n_sort")]
-            + float(x[FEATURES.index("p_country")] == 1.0) * 0.3
-            + float(x[FEATURES.index("p_town")] == 1.0) * 0.3
-            + float(x[FEATURES.index("p_postcode")] == 1.0) * 0.3
-            + float(x[FEATURES.index("q_same")] == 1.0) * 0.5
+            + float(x[FEATURES.index("p_country")] > 0.5) * 0.3
+            + float(x[FEATURES.index("p_town")] > 0.5) * 0.3
+            + float(x[FEATURES.index("p_postcode")] > 0.5) * 0.3
+            + float(x[FEATURES.index("q_same")] > 0.5) * 0.5
             + (0.2 if c.exact else 0.0))
 
 

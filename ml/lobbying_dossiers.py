@@ -97,7 +97,7 @@ def block(case: str, record: dict, letters: dict[str, dict]) -> str:
 def stratum(record: dict) -> str:
     """'exact' when a candidate bears the registrant's name, legal forms aside."""
     x = features(to_record(record))
-    return "exact" if any(v[0] == 1.0 for v in x.values()) else "other"
+    return "exact" if any(v[0] > 0.5 for v in x.values()) else "other"
 
 
 def main() -> None:
