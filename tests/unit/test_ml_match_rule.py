@@ -118,7 +118,8 @@ async def test_thresholds_decide_per_regime(regime):
     above_auto = await rule.resolve(_entity(), _candidate(th.auto + 1e-6, regime))
     between = await rule.resolve(_entity(), _candidate((th.auto + th.candidate) / 2, regime))
     at_candidate = await rule.resolve(_entity(), _candidate(th.candidate, regime))
-    assert above_auto.action == "merge" and above_auto.details["ml_threshold"] == th.auto
+    assert above_auto.action == "merge"
+    assert above_auto.details["ml_threshold"] == th.auto
     assert between.action == "flag"
     assert between.confidence == pytest.approx((th.auto + th.candidate) / 2)
     assert at_candidate.action == "noop"  # strictly above, as calibrated

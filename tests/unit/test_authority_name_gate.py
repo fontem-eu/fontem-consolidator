@@ -50,7 +50,9 @@ def test_no_number(value):
 
 def test_nuts3():
     assert nuts3("pl911") == "PL911"
-    assert nuts3("PL9") == "" and nuts3("PLZZZ") == "" and nuts3(None) == ""
+    assert nuts3("PL9") == ""
+    assert nuts3("PLZZZ") == ""
+    assert nuts3(None) == ""
 
 
 @pytest.mark.parametrize("name", [

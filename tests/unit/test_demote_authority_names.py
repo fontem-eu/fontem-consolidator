@@ -104,7 +104,8 @@ def test_the_scan_keeps_what_the_fixed_rule_asserts_or_a_person_decided():
 def test_a_pair_read_from_both_ends_is_counted_once():
     rows = ROWS[:1] + [{**ROWS[0], "a_id": "b1", "b_id": "a1"}]
     scan = asyncio.run(dm.scan_graph(_Driver(_Graph(rows)), "neo4j"))
-    assert len(scan.seen) == 1 and scan.kept == 1
+    assert len(scan.seen) == 1
+    assert scan.kept == 1
 
 
 def test_a_run_retracts_and_proposes_authority_pairs():
@@ -118,8 +119,10 @@ def test_a_run_retracts_and_proposes_authority_pairs():
             _Driver(graph), "neo4j", dm.SPEC, scan.demote, batch=2))
     assert (done, complete) == (3, True)
     row = emit.await_args_list[0].args[0][0]
-    assert row["a_iri"].endswith("/Authority/a2") and row["b_iri"].endswith("/Authority/b2")
-    assert row["reviewer"] == dm.REVIEWER and row["retracted_method"] == dm.RULE
+    assert row["a_iri"].endswith("/Authority/a2")
+    assert row["b_iri"].endswith("/Authority/b2")
+    assert row["reviewer"] == dm.REVIEWER
+    assert row["retracted_method"] == dm.RULE
     decisions = [c.kwargs["decision"] for c in execute.await_args_list]
     assert [d.action for d in decisions] == ["flag"] * 3
     assert (decisions[0].entity_type, decisions[0].target_type) == ("Authority", None)

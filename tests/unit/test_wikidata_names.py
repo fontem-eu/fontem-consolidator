@@ -26,7 +26,8 @@ def test_two_items_that_close_is_no_match():
 def test_a_weak_runner_up_does_not_block():
     found = _best("Chiesi farmaceutici", [("Q3674566", "Chiesi Farmaceutici S.p.A."),
                                           ("Q113319607", "Biblioteca della Chiesi Farmaceutici")])
-    assert found and found[0] == "Q3674566"
+    assert found
+    assert found[0] == "Q3674566"
 
 
 def test_one_word_is_capped_below_a_full_name():

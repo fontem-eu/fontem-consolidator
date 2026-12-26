@@ -36,7 +36,8 @@ TRESCAL = {"country": "FRA", "registered_as": "562047050", "postal_code": "94150
 
 def test_a_records_places_are_its_seat_and_its_notices():
     got = places.of(TRESCAL)
-    assert got.areas == {"IDF", "31"} and got.towns == {"rungis", "toulouse"}
+    assert got.areas == {"IDF", "31"}
+    assert got.towns == {"rungis", "toulouse"}
 
 
 def test_a_seat_abroad_says_nothing_of_the_country():
@@ -137,7 +138,8 @@ async def test_a_far_link_is_proposed_with_both_places_and_not_remembered():
             patch.object(actions.class_conflict, "accept", accept), \
             patch.object(actions, "_propose_candidate", proposed):
         outcome = await actions.execute(MagicMock(), "neo4j", decision=_merge(), collect=queue)
-    assert outcome == "conflict" and not queue
+    assert outcome == "conflict"
+    assert not queue
     accept.assert_not_called()
     decision = proposed.call_args.kwargs["decision"]
     assert decision.details["conflicting_property"] == place_check.PLACES

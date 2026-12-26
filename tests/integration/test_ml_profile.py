@@ -58,11 +58,13 @@ async def test_profiles_aggregate_contracts(seeded):
     assert a.contracts == 5
     assert a.buyers == {"b1": 5}
     assert a.buyer_contracts == {"b1": 7}  # b1 also awarded two of B's
-    assert a.nuts == {"PL911": 5} and a.cpv == {"33696500": 5}
+    assert a.nuts == {"PL911": 5}
+    assert a.cpv == {"33696500": 5}
     assert a.years == {"2025": 5}
     assert a.value_median == pytest.approx(3.4771, abs=1e-3)  # log10 3000
     assert got["B"].buyers == {"b1": 2, "b2": 1}
-    assert got["G"].contracts == 0 and not got["G"].has_context
+    assert got["G"].contracts == 0
+    assert not got["G"].has_context
 
 
 @pytest.mark.asyncio

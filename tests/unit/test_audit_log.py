@@ -93,8 +93,10 @@ def test_a_decision_that_changed_something_is_recorded_as_a_rule_row(store, outc
     decision_id = _record(outcome)
     (sql, row), = store.conn.executed
     assert "INSERT INTO consolidation.decision_log" in sql
-    assert row["decision_id"] == decision_id and row["origin"] == "rule"
-    assert row["decision_type"] == outcome and row["rule_name"] == "fuzzy_name_same_country"
+    assert row["decision_id"] == decision_id
+    assert row["origin"] == "rule"
+    assert row["decision_type"] == outcome
+    assert row["rule_name"] == "fuzzy_name_same_country"
     assert (row["source_id"], row["target_id"]) == ("A", "B")
     assert json.loads(row["details"]) == {"score": 0.93}
 
@@ -110,8 +112,10 @@ def test_a_human_decision_is_recorded_and_a_failure_is_raised(store, monkeypatch
         entity_type="Company", source_id="A", target_id="B", reviewer="gonçalo",
         review_note="same VAT on the invoice"))
     (_sql, row), = store.conn.executed
-    assert row["decision_id"] == decision_id and row["origin"] == "human"
-    assert row["reviewer"] == "gonçalo" and row["review_note"] == "same VAT on the invoice"
+    assert row["decision_id"] == decision_id
+    assert row["origin"] == "human"
+    assert row["reviewer"] == "gonçalo"
+    assert row["review_note"] == "same VAT on the invoice"
 
     monkeypatch.setattr(audit, "_store", _Store(fail=True))
     with pytest.raises(RuntimeError):
@@ -123,7 +127,8 @@ def test_a_human_decision_is_recorded_and_a_failure_is_raised(store, monkeypatch
 def test_listing_without_filters_has_no_where_clause(store):
     asyncio.run(audit.list_decisions(limit=100))
     (sql, params), = store.conn.executed
-    assert "WHERE" not in sql and "ORDER BY decided_at DESC LIMIT %(limit)s" in sql
+    assert "WHERE" not in sql
+    assert "ORDER BY decided_at DESC LIMIT %(limit)s" in sql
     assert params == {"limit": 100}
 
 
@@ -137,7 +142,8 @@ def test_listing_applies_one_clause_per_filter(store):
                    "(source_id = %(entity_id)s OR target_id = %(entity_id)s)",
                    "decided_at >= %(since)s", "decided_at < %(cursor)s"):
         assert clause in sql, clause
-    assert params["limit"] == 25 and params["entity_id"] == "abc"
+    assert params["limit"] == 25
+    assert params["entity_id"] == "abc"
 
 
 def test_pruning_deletes_only_rule_decisions_in_batches(store):

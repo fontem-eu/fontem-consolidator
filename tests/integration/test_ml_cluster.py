@@ -47,8 +47,10 @@ async def _seeded(driver):
 async def test_a_cluster_pools_its_members(seeded):
     got = await load_cluster_profiles(seeded, "neo4j", ["A", "D"], max_contracts=200)
     a = got["A"]
-    assert set(a.member_ids) == {"A", "B", "C"} and a.member_ids[0] == "A"
-    assert a.name == "Euroimmun Polska Sp. z o.o." and len(a.spellings) == 3
+    assert set(a.member_ids) == {"A", "B", "C"}
+    assert a.member_ids[0] == "A"
+    assert a.name == "Euroimmun Polska Sp. z o.o."
+    assert len(a.spellings) == 3
     assert a.contracts == 3  # B's, which A has none of
     assert a.identifiers == {"lei": ["529900T8BM49AURSDO55"]}  # C's
     assert got["D"].members == 1
@@ -73,5 +75,6 @@ async def test_pooled_rule_skips_members_and_vetoes_cluster_conflicts(monkeypatc
     # D's LEI differs from the one C holds: A never sees an LEI of its own.
     assert candidates["D"].context["ml_cluster_conflict"] == "lei"
     decision = await rule.resolve(entity, candidates["D"])
-    assert decision.action == "noop" and decision.details["skipped"] == "cluster_id_conflict"
+    assert decision.action == "noop"
+    assert decision.details["skipped"] == "cluster_id_conflict"
     assert decision.details["ml_model"] == "company-match/2"

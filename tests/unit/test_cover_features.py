@@ -48,12 +48,14 @@ def _proc(pid, *contracts):
 def test_vat_forms_compare_equal():
     assert supplier_number("PT 500 326 517") == supplier_number(None, "500326517", "PRT") == WINNER
     assert supplier_number("esb12345678") == "ESB12345678"
-    assert supplier_number(None, "500326517", "ESP") is None and supplier_number() is None
+    assert supplier_number(None, "500326517", "ESP") is None
+    assert supplier_number() is None
 
 
 def test_a_natural_person_is_compared_by_name():
     p = Party.of({"name": "Mónica Gonçalves", "entity_kind": "NATURAL_PERSON"})
-    assert p.person and p.folded == "monica goncalves"
+    assert p.person
+    assert p.folded == "monica goncalves"
 
 
 def test_title_references_skip_bare_years():
@@ -64,7 +66,8 @@ def test_title_references_skip_bare_years():
 def test_the_ted_date_is_the_first_award_notice():
     t = _ted(history_dates=["2025-03-01", "2025-07-01", "2026-01-10"],
              history_kinds=["award", "award", "modification"])
-    assert str(t.date) == "2025-03-01" and str(t.last_date) == "2026-01-10"
+    assert str(t.date) == "2025-03-01"
+    assert str(t.last_date) == "2026-01-10"
     assert not t.modification_only
     assert _ted(history_kinds=["modification"]).modification_only
 
@@ -75,10 +78,17 @@ def test_the_same_procurement_scores_as_one():
     pair = pairs[0]
     x = pair.x
     assert len(pair.vector()) == len(FEATURES)
-    assert x["v_exact"] == 1.0 and x["v_sum"] == 0.0 and x["w_vat"] == 1.0
-    assert x["w_vat_conflict"] == 0.0 and x["t_ref_shared"] == 1.0 and x["cpv_prefix"] == 8.0
-    assert x["d_last"] == 26.0 and x["proc_same"] == 1.0 and x["n_cands_ted"] == 1.0
-    assert x["value_rank_ted"] == 0.0 and math.isnan(x["value_gap_next"])
+    assert x["v_exact"] == 1.0
+    assert x["v_sum"] == 0.0
+    assert x["w_vat"] == 1.0
+    assert x["w_vat_conflict"] == 0.0
+    assert x["t_ref_shared"] == 1.0
+    assert x["cpv_prefix"] == 8.0
+    assert x["d_last"] == 26.0
+    assert x["proc_same"] == 1.0
+    assert x["n_cands_ted"] == 1.0
+    assert x["value_rank_ted"] == 0.0
+    assert math.isnan(x["value_gap_next"])
 
 
 def test_lots_add_up_and_the_winners_lot_is_found():
@@ -88,7 +98,8 @@ def test_lots_add_up_and_the_winners_lot_is_found():
     pairs = candidates([_ted()], [_proc("7256/2025", *lots)])
     assert len(pairs) == 1
     pair = pairs[0]
-    assert pair.x["v_sum"] < 1e-9 and pair.x["n_contracts"] == 2.0
+    assert pair.x["v_sum"] < 1e-9
+    assert pair.x["n_contracts"] == 2.0
     assert abs(pair.x["v_winners"] - abs(math.log(100000.0 / 236343.29))) < 1e-9
     assert pair.x["w_cover_base"] == 0.5
 
@@ -109,7 +120,8 @@ def test_competition_ranks_the_nearest_value_first():
     near = _proc("1/2025", _contract("base-pt:1"))
     far = _proc("2/2025", _contract("base-pt:2", value_eur=200000.0))
     pairs = {p.base.proc_id: p.x for p in candidates([_ted()], [far, near])}
-    assert pairs["1/2025"]["value_rank_ted"] == 0.0 and pairs["2/2025"]["value_rank_ted"] == 1.0
+    assert pairs["1/2025"]["value_rank_ted"] == 0.0
+    assert pairs["2/2025"]["value_rank_ted"] == 1.0
     assert pairs["1/2025"]["value_gap_next"] > 0 > pairs["2/2025"]["value_gap_next"]
     assert pairs["1/2025"]["n_cands_ted"] == 2.0
 

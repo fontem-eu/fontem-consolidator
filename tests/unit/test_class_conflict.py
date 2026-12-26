@@ -84,9 +84,11 @@ async def _execute(decision, clash):
 async def test_a_forbidden_link_is_proposed_with_the_two_numbers():
     outcome, queue, proposed, _ = await _execute(
         _merge(), (class_conflict.CLASS_NUMBERS, "788678720", "831133772"))
-    assert outcome == "conflict" and queue == []
+    assert outcome == "conflict"
+    assert queue == []
     decision = proposed.call_args.kwargs["decision"]
-    assert decision.action == "flag" and proposed.call_args.kwargs["conflict"] is True
+    assert decision.action == "flag"
+    assert proposed.call_args.kwargs["conflict"] is True
     assert decision.details["conflicting_property"] == class_conflict.CLASS_NUMBERS
     assert (decision.details["left"], decision.details["right"]) == ("788678720", "831133772")
 
@@ -94,7 +96,8 @@ async def test_a_forbidden_link_is_proposed_with_the_two_numbers():
 @pytest.mark.asyncio
 async def test_a_link_nothing_forbids_is_asserted():
     outcome, queue, proposed, _ = await _execute(_merge(), None)
-    assert outcome == "auto_assert" and len(queue) == 1
+    assert outcome == "auto_assert"
+    assert len(queue) == 1
     proposed.assert_not_called()
 
 

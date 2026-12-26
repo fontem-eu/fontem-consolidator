@@ -115,7 +115,8 @@ async def _resolve(a: dict, b: dict, leis: int = 1):
 async def test_merges_a_register_company_into_its_lei_record():
     d = await _resolve(_co(registered_as="40003272411"),
                        _co(registered_as="40003272411", lei=LEI_A, entity_kind="GENERAL"))
-    assert d.action == "merge" and d.confidence == 0.99
+    assert d.action == "merge"
+    assert d.confidence == 0.99
     assert d.details["basis"] == "national_number"
 
 
@@ -124,28 +125,32 @@ async def test_merges_a_register_company_into_its_lei_record():
 async def test_a_fund_or_branch_borrows_its_number(kind):
     d = await _resolve(_co(registered_as="40003272411"),
                        _co(registered_as="40003272411", lei=LEI_A, entity_kind=kind))
-    assert d.action == "noop" and d.details["skipped"] == "fund_or_branch"
+    assert d.action == "noop"
+    assert d.details["skipped"] == "fund_or_branch"
 
 
 @pytest.mark.asyncio
 async def test_two_leis_are_two_legal_entities():
     d = await _resolve(_co(registered_as="40003272411", lei=LEI_B),
                        _co(registered_as="40003272411", lei=LEI_A))
-    assert d.action == "noop" and d.details["skipped"] == "two_leis"
+    assert d.action == "noop"
+    assert d.details["skipped"] == "two_leis"
 
 
 @pytest.mark.asyncio
 async def test_an_annulled_lei_record_is_left_alone():
     d = await _resolve(_co(registered_as="40003272411"),
                        _co(registered_as="40003272411", lei=LEI_A, registration_status="ANNULLED"))
-    assert d.action == "noop" and d.details["skipped"] == "annulled_lei"
+    assert d.action == "noop"
+    assert d.details["skipped"] == "annulled_lei"
 
 
 @pytest.mark.asyncio
 async def test_a_disagreeing_vat_is_flagged():
     d = await _resolve(_co(registered_as="40003272411", vat="LV40003272411"),
                        _co(registered_as="40003272411", vat="LV50003578531"))
-    assert d.action == "flag" and d.details["conflict"] is True
+    assert d.action == "flag"
+    assert d.details["conflict"] is True
 
 
 @pytest.mark.asyncio
@@ -154,7 +159,8 @@ async def test_names_that_share_no_word_go_to_review():
     d = await _resolve(_co(name='SIA "Tet"', vat="LV40003052786"),
                        _co(name='Sabiedrība ar ierobežotu atbildību "Lattelecom"',
                            registered_as="40003052786"))
-    assert d.action == "flag" and d.details["names_differ"] is True
+    assert d.action == "flag"
+    assert d.details["names_differ"] is True
     assert d.confidence == 0.95
 
 
@@ -179,7 +185,8 @@ async def test_legal_forms_and_generic_words_are_no_shared_word():
     d = await _resolve(_co(name='Sabiedrība ar ierobežotu atbildību "RERE 04"',
                            registered_as="40003707863"),
                        _co(name='SIA "RERE MEISTARI"', vat="LV40003707863"))
-    assert d.action == "flag" and d.details["typed_vat"] is True
+    assert d.action == "flag"
+    assert d.details["typed_vat"] is True
 
 
 @pytest.mark.asyncio
@@ -201,7 +208,8 @@ async def test_legal_forms_and_generic_words_are_no_shared_word():
 async def test_a_joint_bid_is_not_its_member(bid):
     d = await _resolve(_co(name=bid, vat="LV40003707863"),
                        _co(name='SIA "VANPRO"', registered_as="40003707863", lei=LEI_A))
-    assert d.action == "flag" and d.details["consortium"] is True
+    assert d.action == "flag"
+    assert d.details["consortium"] is True
 
 
 @pytest.mark.asyncio
@@ -223,7 +231,8 @@ async def test_an_lei_record_does_not_take_a_number_another_lei_carries():
     merged the one register company, joining both LEIs in one cluster."""
     d = await _resolve(_co(registered_as="40003189347", lei=LEI_A),
                        _co(registered_as="40003189347"), leis=2)
-    assert d.action == "flag" and d.details["ambiguous"] == "number_on_several_leis"
+    assert d.action == "flag"
+    assert d.details["ambiguous"] == "number_on_several_leis"
 
 
 @pytest.mark.asyncio
@@ -249,7 +258,8 @@ async def test_a_typed_vat_needs_a_close_name():
     """Prod, 2026-11-24: a group sibling's VAT keeps the brand."""
     d = await _resolve(_co(name="Lonza Sales AG", vat="LV40003707863"),
                        _co(name="LONZA VERVIERS", registered_as="40003707863", lei=LEI_A))
-    assert d.action == "flag" and d.details["typed_vat"] is True
+    assert d.action == "flag"
+    assert d.details["typed_vat"] is True
 
 
 @pytest.mark.asyncio
@@ -272,7 +282,8 @@ async def test_a_register_number_keeps_its_looser_name_check():
 async def test_a_number_several_leis_carry_is_flagged():
     d = await _resolve(_co(registered_as="40003272411"),
                        _co(registered_as="40003272411", lei=LEI_A), leis=2)
-    assert d.action == "flag" and d.details["ambiguous"] == "number_on_several_leis"
+    assert d.action == "flag"
+    assert d.details["ambiguous"] == "number_on_several_leis"
 
 
 # ── find_candidates ─────────────────────────────────────────────────────
@@ -318,7 +329,8 @@ async def test_finds_by_number_and_by_vat_once_each():
     assert sorted(c.entity.id for c in found) == ["gmr-B", "gmr-C"]
     assert all(c.context["leis"] == 1 for c in found)
     by_number, by_vat = session.run.await_args_list
-    assert by_number.kwargs["forms"] == ["40003272411"] and by_number.kwargs["country"] == "LVA"
+    assert by_number.kwargs["forms"] == ["40003272411"]
+    assert by_number.kwargs["country"] == "LVA"
     assert by_vat.kwargs["vats"] == ["LV40003272411"]
 
 

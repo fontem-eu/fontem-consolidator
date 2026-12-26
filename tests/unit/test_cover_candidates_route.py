@@ -52,7 +52,8 @@ def test_decline_emits_nothing(client):
         r = c.post("/cover-candidates/decide",
                    json={"ted_key": "123456-2025", "procedure_id": "1",
                          "decision": "decline", "reviewer": "r@x"})
-    assert r.status_code == 200 and r.json()["outcome"] == "declined"
+    assert r.status_code == 200
+    assert r.json()["outcome"] == "declined"
     emit.assert_not_called()
 
 

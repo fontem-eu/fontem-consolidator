@@ -74,7 +74,8 @@ def test_between_two_approved_the_first_assertion_survives():
               "detection_dates": ["2026-09-18T10:59:00"]}
     keep, props = merge_pair(second, first)
     assert keep == 1
-    assert props["method"] == "m1" and props["decided_at"] == "2026-09-18T10:00:00"
+    assert props["method"] == "m1"
+    assert props["decided_at"] == "2026-09-18T10:00:00"
 
 
 def test_a_conflict_on_either_side_survives_with_its_explanation():
@@ -93,7 +94,8 @@ def test_merging_is_symmetric():
     b = _pending(["rule_b"], [0.95], ["2026-09-18T11:00:00"])
     ka, pa = merge_pair(a, b)
     kb, pb = merge_pair(b, a)
-    assert pa == pb and ka != kb
+    assert pa == pb
+    assert ka != kb
 
 
 # --------------------------------------------------------------------------
@@ -178,15 +180,19 @@ def _pair(i, s1="pending", s2="pending"):
 def test_a_dry_run_reads_everything_and_writes_nothing():
     graph = _Graph([_pair(i) for i in range(5)] + [_pair(9, "approved", "approved")])
     stats = asyncio.run(dd.fold_candidates(_Driver(graph), "neo4j", batch=2, dry_run=True))
-    assert stats["pairs"] == 6 and stats["folded"] == 0
-    assert stats["both_approved"] == 1 and stats["kept_approved"] == 1
-    assert graph.writes == 0 and len(graph.pairs) == 6
+    assert stats["pairs"] == 6
+    assert stats["folded"] == 0
+    assert stats["both_approved"] == 1
+    assert stats["kept_approved"] == 1
+    assert graph.writes == 0
+    assert len(graph.pairs) == 6
 
 
 def test_a_run_folds_batch_by_batch_until_none_are_left():
     graph = _Graph([_pair(i) for i in range(5)])
     stats = asyncio.run(dd.fold_candidates(_Driver(graph), "neo4j", batch=2, dry_run=False))
-    assert stats["folded"] == 5 and not graph.pairs
+    assert stats["folded"] == 5
+    assert not graph.pairs
     assert graph.writes == 3  # 2 + 2 + 1
 
 
@@ -195,14 +201,16 @@ def test_a_pass_that_folds_nothing_stops_rather_than_spinning():
     leave it for a re-run."""
     graph = _Graph([_pair(i) for i in range(3)], fold_nothing=True)
     stats = asyncio.run(dd.fold_candidates(_Driver(graph), "neo4j", batch=10, dry_run=False))
-    assert stats["folded"] == 0 and graph.writes == 1
+    assert stats["folded"] == 0
+    assert graph.writes == 1
 
 
 def test_write_rows_carry_what_was_read_for_the_optimistic_check():
     rows, _ = dd._plan([_pair(1, "pending", "approved")])  # pylint: disable=protected-access
     row = rows[0]
     assert (row["keep"], row["drop"]) == ("r1b", "r1a")  # the approved one stays
-    assert row["keep_status"] == "approved" and row["drop_status"] == "pending"
+    assert row["keep_status"] == "approved"
+    assert row["drop_status"] == "pending"
     assert row["keep_dates"] == ["2026-09-18T11:00:00"]
     assert row["drop_dates"] == ["2026-09-18T10:00:00"]
 
@@ -222,7 +230,8 @@ def test_run_reports_and_always_closes_the_driver():
          patch.object(dd, "close_driver", close):
         asyncio.run(dd.run(batch=10, dry_run=False))
     close.assert_awaited_once()
-    assert not graph.pairs and graph.same_as == 0
+    assert not graph.pairs
+    assert graph.same_as == 0
 
 
 @pytest.mark.parametrize("argv,dry,batch", [

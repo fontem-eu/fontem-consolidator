@@ -52,7 +52,8 @@ async def test_the_best_identified_record_answers_for_the_class(seeded):
 @pytest.mark.asyncio
 async def test_homonyms_nothing_joins_stay_ambiguous(seeded):
     got = await _ask(seeded, "Alba Srl", "ITA")
-    assert got.hint == "ambiguous" and len(got.candidates) == 2
+    assert got.hint == "ambiguous"
+    assert len(got.candidates) == 2
 
 
 @pytest.mark.asyncio

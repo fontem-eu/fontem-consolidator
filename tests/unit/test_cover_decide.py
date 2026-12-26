@@ -72,7 +72,8 @@ def test_identical_annual_contracts_are_proposed_not_asserted():
     this_year = _proc("1/2025", _contract("base-pt:1"))
     last_year = _proc("1/2024", _contract("base-pt:2", signed_date="2024-06-05"))
     decisions, _ = decide(_buyer(this_year, last_year), _model())
-    assert {d.action for d in decisions} == {"propose"} and len(decisions) == 2
+    assert {d.action for d in decisions} == {"propose"}
+    assert len(decisions) == 2
 
 
 class _Log:  # the fontem_events EventLog surface emit_relationships_many uses
