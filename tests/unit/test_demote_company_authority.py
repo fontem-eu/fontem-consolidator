@@ -97,7 +97,8 @@ def test_a_run_retracts_waits_lifts_its_own_block_and_proposes_again():
     assert (done, complete) == (3, True)
     assert emit.await_count == 2
     row = emit.await_args_list[0].args[0][0]
-    assert row["a_iri"].endswith("/Company/c2") and row["b_iri"].endswith("/Authority/a-c2")
+    assert row["a_iri"].endswith("/Company/c2")
+    assert row["b_iri"].endswith("/Authority/a-c2")
     assert row["reviewer"] == dm.REVIEWER
     assert sum("DELETE n" in q for q in graph.calls) == 2
     decisions = [c.kwargs["decision"] for c in execute.await_args_list]

@@ -58,7 +58,9 @@ def test_normalise_id_strips_punctuation_and_case():
 
 def test_known_vat_prefixes_include_both_greek_spellings():
     prefixes = I.known_vat_prefixes()
-    assert "EL" in prefixes and "GR" in prefixes and "PT" in prefixes
+    assert "EL" in prefixes
+    assert "GR" in prefixes
+    assert "PT" in prefixes
 
 
 # ── hypotheses ───────────────────────────────────────────────────────
@@ -200,7 +202,8 @@ def test_held_by_an_authority_under_either_spelling():
     out = _check(session, "503536717", "PT")
     cand = out["candidates"][0]
     assert cand["entity_type"] == "Authority"
-    assert cand["authority_id"] == "AUTH-9" and cand["gmr_id"] is None
+    assert cand["authority_id"] == "AUTH-9"
+    assert cand["gmr_id"] is None
     assert cand["matched_on"] == "national_id"
     auth_call = next(kw for q, kw in session.calls if "a.national_id IN $ids" in q)
     assert auth_call["ids"] == ["PT503536717", "503536717"]

@@ -238,5 +238,6 @@ def test_restore_reads_the_pairs_and_scans_nothing(tmp_path):
         out = io.StringIO()
         assert asyncio.run(dm.run(_Opts(), out)) is True
     assert seen["pairs"] == [{"source_id": "a", "target_id": "b"}]
-    assert seen["confidence"] == AUTO and seen["spec"].rule == "fuzzy_name_same_country"
+    assert seen["confidence"] == AUTO
+    assert seen["spec"].rule == "fuzzy_name_same_country"
     assert '"asserted": 1' in out.getvalue()

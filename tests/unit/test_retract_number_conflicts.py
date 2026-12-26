@@ -163,13 +163,15 @@ def test_the_scan_sorts_conflicts_spared_and_passing_pairs():
 def test_an_edge_and_its_approved_candidate_are_one_pair():
     graph = _Graph([_praha(1), {**_praha(1), "a_id": "q1", "b_id": "p1"}])
     conflicts, _, scanned = _scan(graph)
-    assert scanned == 1 and len(conflicts) == 1
+    assert scanned == 1
+    assert len(conflicts) == 1
 
 
 def test_the_scan_pages_by_start_node_and_reads_every_edge_once():
     graph = _Graph([_praha(i) for i in range(1, 6)])
     conflicts, _, scanned = _scan(graph, page=2)
-    assert scanned == 5 and len(conflicts) == 5
+    assert scanned == 5
+    assert len(conflicts) == 5
     # p1..p5 in pages of two: boundaries after p2 and p4, then the tail.
     assert graph.pages == 3
 
@@ -197,7 +199,8 @@ def test_a_run_emits_per_batch_then_records_each_pair():
     assert first[0]["a_iri"].endswith("/Company/p1")
     assert first[0]["b_iri"].endswith("/Company/q1")
     assert first[0]["retracted_method"] == "fuzzy_name_same_country"
-    assert first[0]["reviewer"] == "bot" and "#412" in first[0]["reason"]
+    assert first[0]["reviewer"] == "bot"
+    assert "#412" in first[0]["reason"]
     assert graph.corrected == {frozenset((f"p{i}", f"q{i}")) for i in range(1, 6)}
     assert graph.reviews.await_count == 5
 
@@ -246,7 +249,8 @@ def test_run_retracts_and_reports():
          patch("src.consolidator.actions.audit.record_review", graph.reviews):
         assert asyncio.run(rn.run(rn.Options(), out)) is True
     rep = json.loads(out.getvalue())
-    assert rep["counts"]["retracted"] == 1 and rep["complete"] is True
+    assert rep["counts"]["retracted"] == 1
+    assert rep["complete"] is True
 
 
 def test_only_matching_retracts_the_family_and_holds_the_rest():
@@ -262,7 +266,8 @@ def test_only_matching_retracts_the_family_and_holds_the_rest():
          patch("src.consolidator.actions.audit.record_review", graph.reviews):
         assert asyncio.run(rn.run(rn.Options(only_matching="(?i)^gara aggiudicata"), out))
     rep = json.loads(out.getvalue())
-    assert rep["counts"]["retracted"] == 1 and rep["counts"]["held"] == 1
+    assert rep["counts"]["retracted"] == 1
+    assert rep["counts"]["held"] == 1
     assert [p["a_id"] for p in rep["held"]] == ["p1"]
     assert graph.corrected == {frozenset(("g1", "g2"))}
 
@@ -280,8 +285,11 @@ def test_cli_defaults_and_report_file(tmp_path):
     with patch.object(rn, "run", AsyncMock(return_value=True)) as run:
         rn.main(["--dry-run", "--report", str(report)])
     opts = run.await_args.args[0]
-    assert opts.dry_run is True and opts.batch == 100 and opts.page == 10_000
-    assert opts.methods == rn.DEFAULT_METHODS and opts.reviewer == rn.DEFAULT_REVIEWER
+    assert opts.dry_run is True
+    assert opts.batch == 100
+    assert opts.page == 10_000
+    assert opts.methods == rn.DEFAULT_METHODS
+    assert opts.reviewer == rn.DEFAULT_REVIEWER
 
 
 def test_cli_flags_and_a_short_run_exits_nonzero():
@@ -290,4 +298,6 @@ def test_cli_flags_and_a_short_run_exits_nonzero():
         rn.main(["--batch", "7", "--method", "m1", "--method", "m2", "--reviewer", "r"])
     assert exc.value.code == 1
     opts = run.await_args.args[0]
-    assert opts.batch == 7 and opts.methods == ("m1", "m2") and opts.reviewer == "r"
+    assert opts.batch == 7
+    assert opts.methods == ("m1", "m2")
+    assert opts.reviewer == "r"

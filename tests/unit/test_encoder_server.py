@@ -114,7 +114,9 @@ class TestServer:
         assert _call(url + "/healthz") == (200, {"status": "ok"})
         assert _call(url + "/readyz") == (200, {"status": "ready"})
         status, info = _call(url + "/info")
-        assert status == 200 and info["device"] == "fake" and info["max_batch"] == 2
+        assert status == 200
+        assert info["device"] == "fake"
+        assert info["max_batch"] == 2
         encoder.ready = False
         assert _call(url + "/readyz") == (503, {"status": "stopping"})
 
@@ -126,7 +128,8 @@ class TestServer:
     def test_a_bad_request_says_why(self, served):
         url, _, _ = served
         status, body = _call(url + "/score", b'{"pairs": []}')
-        assert status == 400 and "pairs" in body["error"]
+        assert status == 400
+        assert "pairs" in body["error"]
 
     def test_a_body_too_large_is_refused_unread(self, served):
         url, _, _ = served
@@ -137,7 +140,8 @@ class TestServer:
         url, encoder, _ = served
         with encoder._lock:  # pylint: disable=protected-access
             status, body = _call(url + "/score", b'{"pairs": [["a", "b"]]}')
-        assert status == 503 and "busy" in body["error"]
+        assert status == 503
+        assert "busy" in body["error"]
         with encoder._lock, pytest.raises(Busy):  # pylint: disable=protected-access
             encoder.score([("a", "b")])
 
@@ -149,7 +153,8 @@ class TestServer:
         stop(server, encoder)
         thread.join(timeout=5)
         server.server_close()
-        assert not encoder.ready and not thread.is_alive()
+        assert not encoder.ready
+        assert not thread.is_alive()
 
 
 class TestModelCheck:

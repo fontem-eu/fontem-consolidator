@@ -159,8 +159,10 @@ async def test_page_unstamped_reads_one_slice_and_says_where_it_stopped():
     found, (query, params) = await _unstamped_look(
         {"seen": sweeper._UNSTAMPED_SLICE, "last": "k9", "ids": ["k4", "k2"]})
     assert found == (["k2", "k4"], "k9")
-    assert "n.gmr_id > $after" in query and "LIMIT $slice" in query
-    assert "n.last_consolidated_at IS NULL" in query and "n.name IS NOT NULL" in query
+    assert "n.gmr_id > $after" in query
+    assert "LIMIT $slice" in query
+    assert "n.last_consolidated_at IS NULL" in query
+    assert "n.name IS NOT NULL" in query
     assert params == {"after": "k0", "slice": sweeper._UNSTAMPED_SLICE, "page": 3}
 
 
@@ -193,7 +195,8 @@ async def test_measure_lag_reads_seconds():
     query, _ = driver.queries[0]
     # First entry in index order, not min() over a full scan.
     assert "ORDER BY n.last_consolidated_at ASC LIMIT 1" in query
-    assert "min(" not in query and "coalesce" not in query
+    assert "min(" not in query
+    assert "coalesce" not in query
 
 
 # --------------------------------------------------------------------------
@@ -414,7 +417,8 @@ async def test_run_applies_migrations_before_starting_any_sweep():
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    assert order and order[0] == "migrate"
+    assert order
+    assert order[0] == "migrate"
     load_rules.assert_called_once()
     http.assert_called_once_with(cfg.metrics_port)
 
@@ -447,7 +451,8 @@ async def test_run_serves_metrics_before_the_warm_up():
         await asyncio.gather(task, return_exceptions=True)
 
     assert order[0] == "metrics", order
-    assert "migrate" in order and order.index("metrics") < order.index("migrate")
+    assert "migrate" in order
+    assert order.index("metrics") < order.index("migrate")
 
 
 @pytest.mark.asyncio

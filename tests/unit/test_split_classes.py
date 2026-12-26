@@ -115,7 +115,9 @@ async def _run(dry_run, demoted=(1, True)):
 @pytest.mark.asyncio
 async def test_a_dry_run_plans_and_changes_nothing():
     complete, report, demote, driver = await _run(dry_run=True)
-    assert complete and report["classes"] == 1 and report["dry_run"] is True
+    assert complete
+    assert report["classes"] == 1
+    assert report["dry_run"] is True
     demote.assert_not_called()
     assert driver.asked == ["drop", "project", "wcc", "drop", "subgraphNodes",
                             "SAME_AS_CANDIDATE"]
@@ -124,7 +126,8 @@ async def test_a_dry_run_plans_and_changes_nothing():
 @pytest.mark.asyncio
 async def test_a_run_demotes_by_rule_and_says_if_it_stopped_short():
     complete, _, demote, _ = await _run(dry_run=False)
-    assert complete and demote.call_args.args[2].rule == "fuzzy_name_same_country"
+    assert complete
+    assert demote.call_args.args[2].rule == "fuzzy_name_same_country"
     assert demote.call_args.args[2].reviewer == sc.REVIEWER
     assert demote.call_args.kwargs["batch"] == 50
     assert (await _run(dry_run=False, demoted=(0, False)))[0] is False

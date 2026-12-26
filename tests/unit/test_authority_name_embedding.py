@@ -76,7 +76,8 @@ async def test_it_embeds_the_name_and_never_asks_for_a_translation(monkeypatch):
     (candidate,) = await rule.find_candidates(e)
     assert candidate.entity.id == e.id
     decision = await rule.resolve(e, candidate)
-    assert decision.action == "enrich" and decision.source_id == decision.target_id == e.id
+    assert decision.action == "enrich"
+    assert decision.source_id == decision.target_id == e.id
     assert len(decision.details["embedding"]) == AUTHORITY_NAME_EMBEDDING_DIMS
     assert decision.details["embedding_encoder"] == "labse@1.0.0-test000"
     assert "translations" not in decision.details
@@ -90,7 +91,8 @@ async def test_linguistics_being_down_is_a_noop_retried_later(monkeypatch, serve
     rule = AuthorityNameEmbedding()
     e = _entity()
     decision = await rule.resolve(e, (await rule.find_candidates(e))[0])
-    assert decision.action == "noop" and decision.details["reason"] == "LinguisticsUnavailable"
+    assert decision.action == "noop"
+    assert decision.details["reason"] == "LinguisticsUnavailable"
 
 
 async def test_a_vector_without_its_encoder_is_refused(monkeypatch):

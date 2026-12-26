@@ -32,7 +32,8 @@ def test_read_buyer_groups_lots_and_keeps_the_cover_state():
     assert buyer.state.covered_by == {"base-pt:1": {"999-2025"}}
     assert buyer.state.proposed == {("base-pt:2", "123456-2025"): "declined"}
     winner = buyer.bases[0].contracts[0].winners[0]
-    assert winner.person and winner.name == "Mónica Gonçalves"
+    assert winner.person
+    assert winner.name == "Mónica Gonçalves"
 
 
 def test_reads_are_read_only():

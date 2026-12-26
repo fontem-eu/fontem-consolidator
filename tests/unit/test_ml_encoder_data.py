@@ -84,7 +84,8 @@ class TestNameVariants:
 
     def test_two_names_under_one_number_are_a_match(self):
         (a, b, va, vb), = build_name_variants.matches(self.FIRMS, random.Random(1))
-        assert {a, b} == self.FIRMS["PL1"] and va == vb == "PL1"
+        assert {a, b} == self.FIRMS["PL1"]
+        assert va == vb == "PL1"
 
     def test_the_same_name_with_another_form_is_not_drawn(self):
         firms = {"PL1": {"Elitelas Sp. z o.o.", "„ELITELAS” sp.z o.o."}}

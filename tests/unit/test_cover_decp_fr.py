@@ -61,7 +61,8 @@ def test_a_lot_under_the_ted_title_is_a_candidate():
     pairs = candidates([ted], [_proc("p", _lot(1), _lot(2, "Eurovia"))])
     assert len(pairs) == 1
     pair = pairs[0]
-    assert pair.x["t_contain"] == 1.0 and pair.x["w_cover_ted"] == 1.0
+    assert pair.x["t_contain"] == 1.0
+    assert pair.x["w_cover_ted"] == 1.0
     assert pair.x["base_call_off"] == 0.0
     order = _proc("q", _lot(1, contract_type="Travaux (marché subséquent)"))
     assert candidates([ted], [order])[0].x["base_call_off"] == 1.0
@@ -79,14 +80,16 @@ def test_a_notice_for_one_lot_is_told_from_the_others():
     assert x["6"]["t_root_exact"] == 1.0
     assert x["8"]["title_gap_ted"] > 0 > x["6"]["title_gap_ted"]
     whole = _pairs(_ted(), _proc("8", _lot(8)))["8"]
-    assert math.isnan(whole["t_lot_conflict"]) and math.isnan(whole["title_gap_ted"])
+    assert math.isnan(whole["t_lot_conflict"])
+    assert math.isnan(whole["title_gap_ted"])
 
 
 def test_the_same_contract_a_year_earlier_is_the_farther_twin():
     title = {"title": TITLE}
     x = _pairs(_ted(), _proc("now", _lot(1, **title)),
                _proc("before", _lot(1, signed="2023-05-01", **title)))
-    assert x["now"]["date_gap_twin"] > 300 and x["before"]["date_gap_twin"] < -300
+    assert x["now"]["date_gap_twin"] > 300
+    assert x["before"]["date_gap_twin"] < -300
     named = _pairs(_ted(title=f"{TITLE} 2024"), _proc("p", _lot(1, title=f"{TITLE} 2023")))["p"]
     assert named["t_year_conflict"] == 1.0
 
@@ -100,7 +103,8 @@ def test_a_price_with_and_without_vat():
 def test_another_notice_that_fits_the_contract_better():
     mine, other = _ted(title=f"{TITLE} - Lot 1"), _ted(key="t2", title=f"{TITLE} - Lot 2")
     by_ted = {p.ted.key: p.x for p in candidates([mine, other], [_proc("p", _lot(1))])}
-    assert by_ted["t1"]["title_rank_base"] == 0.0 and by_ted["t2"]["title_rank_base"] == 1.0
+    assert by_ted["t1"]["title_rank_base"] == 0.0
+    assert by_ted["t2"]["title_rank_base"] == 1.0
     assert by_ted["t1"]["title_gap_base"] > 0 > by_ted["t2"]["title_gap_base"]
 
 
@@ -142,10 +146,12 @@ def test_a_french_buyer_is_read_by_its_siren():
     driver = _stub_session([[ted], [{"k": contract, "winners": [], "bidders": [],
                                      "covered_by": [], "proposed": []}]])
     buyer = asyncio.run(graph.read_buyer(driver, PARIS, DECP_FR))
-    assert [t.key for t in buyer.teds] == ["t1"] and buyer.bases[0].proc_id == "p"
+    assert [t.key for t in buyer.teds] == ["t1"]
+    assert buyer.bases[0].proc_id == "p"
     session = driver.session.return_value.__aenter__.return_value
     for call in session.run.call_args_list:
-        assert call.kwargs["prefix"] == f"decp-fr:{PARIS}" and call.kwargs["number"] == PARIS
+        assert call.kwargs["prefix"] == f"decp-fr:{PARIS}"
+        assert call.kwargs["number"] == PARIS
 
 
 def test_buyers_are_the_numbers_that_pass_the_registers_check():

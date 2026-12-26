@@ -42,7 +42,8 @@ def _profile(gid: str, name: str, rows=ROWS, **members):
 
 @pytest.mark.usefixtures("wide")
 def test_both_switches_select_v4():
-    assert _model().version == "4" and _model().name == "company-match"
+    assert _model().version == "4"
+    assert _model().name == "company-match"
 
 
 def test_v4_scores_its_own_columns_by_name():

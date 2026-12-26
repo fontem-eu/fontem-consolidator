@@ -26,8 +26,10 @@ async def test_link_replaces_old_edges_and_never_writes_same_as():
                             qid="Q81230", method="exact:P1278", score=1.0)
     assert out == "wiki_link"
     cypher = session.run.call_args.args[0]
-    assert "HAS_WIKI" in cypher and "SAME_AS" not in cypher
-    assert "DELETE old" in cypher and "MERGE (w:WikidataItem {qid: $qid})" in cypher
+    assert "HAS_WIKI" in cypher
+    assert "SAME_AS" not in cypher
+    assert "DELETE old" in cypher
+    assert "MERGE (w:WikidataItem {qid: $qid})" in cypher
     assert "(e:Company {gmr_id: $id})" in cypher
 
 
@@ -80,7 +82,8 @@ async def test_items_for_groups_properties_by_item(monkeypatch):
     query = select.call_args.args[0]
     branch = '{ ?item <http://www.wikidata.org/prop/direct/P1278> "X" . BIND("P1278" AS ?p) }'
     assert branch in query
-    assert " UNION " in query and "VALUES" not in query
+    assert " UNION " in query
+    assert "VALUES" not in query
 
 
 @pytest.mark.asyncio
@@ -143,5 +146,7 @@ async def test_labelled_leaves_places_out_for_companies(monkeypatch):
     company_query = select.call_args.args[0]
     await mirror.labelled(["blumenthal"], "Q32", places=True)
     authority_query = select.call_args.args[0]
-    assert "Q486972" in company_query and "P1082" in company_query
-    assert "Q486972" not in authority_query and "P1082" not in authority_query
+    assert "Q486972" in company_query
+    assert "P1082" in company_query
+    assert "Q486972" not in authority_query
+    assert "P1082" not in authority_query

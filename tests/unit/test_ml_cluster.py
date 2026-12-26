@@ -48,8 +48,10 @@ def test_a_cluster_pools_spellings_contracts_and_members():
                        {"gmr_id": "c", "name": "Aesculap Chifa Sp. z o.o."}], [ROW, ROW])
     assert p.name == "Aesculap Chifa Sp. z o.o."  # the node's own spelling first
     assert p.spellings == ("Aesculap Chifa Sp. z o.o.", "AESCULAP CHIFA SP Z O O")
-    assert p.members == 3 and p.member_ids == ("a", "b", "c")
-    assert p.contracts == 2 and p.buyers == {"b1": 2}
+    assert p.members == 3
+    assert p.member_ids == ("a", "b", "c")
+    assert p.contracts == 2
+    assert p.buyers == {"b1": 2}
     assert Profile.from_json(p.to_json()) == p
 
 
@@ -106,7 +108,8 @@ async def test_cluster_read_is_bounded_and_pools_each_row():
     got = await load_cluster_profiles(driver, None, ["a"], max_contracts=7)
     assert session.run.call_args.kwargs == {"ids": ["a"], "max_contracts": 7,
                                             "max_hops": MAX_HOPS, "max_members": MAX_MEMBERS}
-    assert got["a"].members == 2 and got["a"].contracts == 1
+    assert got["a"].members == 2
+    assert got["a"].contracts == 1
     assert await load_cluster_profiles(driver, None, [], max_contracts=7) == {}
 
 
@@ -170,7 +173,8 @@ async def test_a_cluster_identifier_conflict_is_never_matched():
                           context={"ml_probability": 0.99999, "ml_regime": "context",
                                    "ml_cluster_sizes": [2, 1], "ml_cluster_conflict": "lei"})
     decision = await MlCompanyMatch().resolve(me, candidate)
-    assert decision.action == "noop" and decision.details["skipped"] == "cluster_id_conflict"
+    assert decision.action == "noop"
+    assert decision.details["skipped"] == "cluster_id_conflict"
     assert decision.details["ml_model"] == "company-match/2"
 
 
@@ -178,7 +182,8 @@ def test_v2_evaluator_reproduces_scikit_learn():
     golden = json.loads((Path(__file__).with_name("fixtures")
                          / "company_match_v2_golden.json").read_text())["rows"]
     model = ml_model.load(V2_PATH)
-    assert list(model.features) == FEATURES_V2 and len(golden) >= 100
+    assert list(model.features) == FEATURES_V2
+    assert len(golden) >= 100
     for row in golden:
         x = [math.nan if v is None else v for v in row["x"]]
         assert model.probability(x) == pytest.approx(row["p"], abs=1e-9)

@@ -88,7 +88,8 @@ def test_documented_equivalences_agree(vat, register, country):
 def test_documented_equivalences_conflict(vat, register, country):
     found = _conflict({"vat": vat, "country": country},
                       {"registered_as": register, "country": country})
-    assert found is not None and found[0] == VAT_REGISTER
+    assert found is not None
+    assert found[0] == VAT_REGISTER
 
 
 @pytest.mark.parametrize("vat,register,country", [

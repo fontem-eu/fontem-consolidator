@@ -124,7 +124,8 @@ async def test_candidates_are_the_namesakes_that_fold_to_one_name():
         candidates = await MlSameNameMatch().find_candidates(me)
     assert [c.entity.id for c in candidates] == ["same"]
     (row,) = population.call_args.args[2]
-    assert row["exclude"] == ["me", "same"] and row["clean"] == "farmaciacentrallda"
+    assert row["exclude"] == ["me", "same"]
+    assert row["clean"] == "farmaciacentrallda"
     assert candidates[0].context["ml_regime"] == "context"
     assert 0.0 <= candidates[0].context["ml_probability"] <= 1.0
 
@@ -151,7 +152,8 @@ async def test_a_hard_identifier_conflict_is_never_matched():
     me = Entity("Company", "me", {"gmr_id": "me", "name": "x", "country": "PRT",
                                   "vat": "PT501234567"})
     decision = await MlSameNameMatch().resolve(me, _candidate(0.99999, vat="PT509876543"))
-    assert decision.action == "noop" and decision.details["skipped"] == "hard_id_conflict"
+    assert decision.action == "noop"
+    assert decision.details["skipped"] == "hard_id_conflict"
 
 
 def test_registered_beside_the_company_matcher():

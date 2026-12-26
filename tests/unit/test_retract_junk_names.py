@@ -61,7 +61,8 @@ def test_the_default_patterns_leave_real_names_alone(name):
 @pytest.mark.parametrize("name", BLUNT)
 def test_www_and_http_are_blunt_signals_by_design(name):
     hit = rj.matched_patterns(name, rj.compile_patterns(list(rj.DEFAULT_PATTERNS)))
-    assert hit and all(p in (r"(?i)www\.", r"(?i)http") for p in hit)
+    assert hit
+    assert all(p in (r"(?i)www\.", r"(?i)http") for p in hit)
 
 
 def test_matched_patterns_reports_every_pattern_that_hit_in_order():
@@ -246,7 +247,8 @@ def test_a_dry_run_counts_per_pattern_shows_ten_examples_and_writes_nothing():
     with patch.object(rj.eventlog, "emit_retract_same_as_many", emit):
         nodes = _scan(graph)
         report = rj.dry_run_report(nodes, list(rj.DEFAULT_PATTERNS))
-    assert report["dry_run"] is True and report["country"] is None
+    assert report["dry_run"] is True
+    assert report["country"] is None
     assert report["counts"]["nodes"] == 13
     assert report["counts"]["skipped"] == {"legal_form": 0, "hard_id": 0}
     assert report["skipped_examples"] == []
@@ -264,7 +266,8 @@ def test_a_dry_run_counts_per_pattern_shows_ten_examples_and_writes_nothing():
                      r"(?i)\bdetermina n\."],
         "same_as_degree": 2, "contract_degree": 1,
     }
-    assert not graph.writes and emit.await_count == 0
+    assert not graph.writes
+    assert emit.await_count == 0
 
 
 def test_the_scan_is_scoped_to_one_country_unless_lifted():
@@ -293,7 +296,8 @@ def test_matched_companies_are_spared_and_shown():
     assert [(n["gmr_id"], n["skipped"]) for n in skipped] == [
         ("s1", "legal_form"), ("s2", "legal_form"), ("v", "hard_id"),
     ]
-    assert skipped[0]["same_as_degree"] == 1 and skipped[0]["patterns"] == [r"(?i)\bvedi\b"]
+    assert skipped[0]["same_as_degree"] == 1
+    assert skipped[0]["patterns"] == [r"(?i)\bvedi\b"]
     report = rj.dry_run_report(nodes, list(rj.DEFAULT_PATTERNS), "ITA", skipped)
     assert report["counts"] == {
         "nodes": 1, "by_pattern": {**{p: 0 for p in rj.DEFAULT_PATTERNS}, r"(?i)\bvedi\b": 1},
@@ -302,7 +306,8 @@ def test_matched_companies_are_spared_and_shown():
     assert [n["gmr_id"] for n in report["skipped_examples"]] == ["s1", "s2", "v"]
     # and a run touches only the junk node's pair
     (entries, retracted, _), emit = _run(graph, nodes, batch=10)
-    assert retracted == 1 and [e["gmr_id"] for e in entries] == ["j"]
+    assert retracted == 1
+    assert [e["gmr_id"] for e in entries] == ["j"]
     assert emit.await_args_list[0].args[0][0]["b_iri"].endswith("/junk-9")
 
 
@@ -335,7 +340,8 @@ def test_a_run_emits_per_batch_then_records_each_pair():
         contracts=[("junk-0", "1-2013"), ("junk-3", "9-2013")],
     )
     (entries, retracted, complete), emit = _run(graph, _scan(graph), batch=2)
-    assert complete is True and retracted == 6
+    assert complete is True
+    assert retracted == 6
     assert emit.await_count == 3, "5 nodes in batches of 2 = 3 transactions"
     first_batch = emit.await_args_list[0].args[0]
     assert {(r["a_iri"], r["b_iri"]) for r in first_batch} == {
@@ -377,13 +383,15 @@ def test_a_run_emits_per_batch_then_records_each_pair():
          "method": "exact_name_country_match"},
     ]
     assert all(e["retracted"] is True for e in entries)
-    assert entries[0]["patterns"] and entries[0]["name"] == _junk(0)["name"]
+    assert entries[0]["patterns"]
+    assert entries[0]["name"] == _junk(0)["name"]
 
 
 def test_a_pair_between_two_junk_nodes_is_retracted_once():
     graph = _Graph([_junk(0), _junk(1)], pairs=[("junk-0", "junk-1", "fuzzy_name_same_country")])
     (entries, retracted, _), emit = _run(graph, _scan(graph), batch=10)
-    assert retracted == 1 and emit.await_count == 1
+    assert retracted == 1
+    assert emit.await_count == 1
     assert len(emit.await_args_list[0].args[0]) == 1
     # both nodes see the partner in their report entry
     assert entries[0]["same_as"][0]["other_id"] == "junk-1"
@@ -399,7 +407,8 @@ def test_a_short_batch_records_nothing_and_stops():
     emit = AsyncMock(side_effect=[2, 0])
     (entries, retracted, complete), emit = _run(graph, _scan(graph), batch=2, emit=emit)
     assert complete is False
-    assert retracted == 2 and emit.await_count == 2
+    assert retracted == 2
+    assert emit.await_count == 2
     assert len([q for q, _ in graph.writes if "NOT_SAME_AS" in q]) == 2
     assert [e["retracted"] for e in entries] == [True, True, False, False]
     assert len(entries) == 4, "the failed batch is still reported"
@@ -429,12 +438,15 @@ def test_run_report_shape():
     base = rj.dry_run_report([], ["p"])
     entries = [{"gmr_id": "j", "same_as": [{"other_id": "r"}], "contracts": [], "retracted": True}]
     report = rj.run_report(base, entries, 1, True)
-    assert report["dry_run"] is False and report["complete"] is True
-    assert report["examples"] is None and report["nodes"] == entries
+    assert report["dry_run"] is False
+    assert report["complete"] is True
+    assert report["examples"] is None
+    assert report["nodes"] == entries
     assert report["counts"] == {"nodes": 0, "by_pattern": {"p": 0}, "same_as_edges": 0,
                                 "contracts": 0, "skipped": {"legal_form": 0, "hard_id": 0},
                                 "pairs": 1, "retracted": 1}
-    assert report["patterns"] == ["p"] and report["generated_at"]
+    assert report["patterns"] == ["p"]
+    assert report["generated_at"]
     assert report["country"] is None
     assert rj.dry_run_report([], ["p"], "ITA")["country"] == "ITA"
 
@@ -467,7 +479,8 @@ def test_a_dry_run_through_run_emits_nothing():
          patch.object(rj, "close_driver", AsyncMock()), \
          patch.object(rj.eventlog, "emit_retract_same_as_many", emit):
         asyncio.run(rj.run(rj.Options(dry_run=True, country=None), out))
-    assert emit.await_count == 0 and not graph.writes
+    assert emit.await_count == 0
+    assert not graph.writes
     assert json.loads(out.getvalue())["dry_run"] is True
 
 

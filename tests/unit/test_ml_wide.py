@@ -36,12 +36,15 @@ def _nan(v: float) -> bool:
 def test_contracts_give_titles_procedures_prices_partners_and_tenders():
     p = from_contracts("Euroblue Ltd", "IRL", ROWS)
     assert p.titles == ("Supply of AdBlue to depots", "AdBlue deliveries, lot 2")
-    assert p.procedures == {"open": 2} and p.tenders_median == 2.0
-    assert p.framework_share == 0.5 and p.single_bidder_share == 0.5
+    assert p.procedures == {"open": 2}
+    assert p.tenders_median == 2.0
+    assert p.framework_share == 0.5
+    assert p.single_bidder_share == 0.5
     assert p.eu_share == 0.0  # one contract states it, the other does not
     assert p.value_min == pytest.approx(math.log10(20000.0))
     assert p.value_max == pytest.approx(math.log10(80000.0))
-    assert p.partners == {"p1": 1} and p.tenders == ("k1", "k2")
+    assert p.partners == {"p1": 1}
+    assert p.tenders == ("k1", "k2")
 
 
 def test_the_wide_fields_round_trip_and_stay_out_of_older_rows():
@@ -58,16 +61,22 @@ def test_without_context_keeps_the_register_and_drops_the_contracts():
     p = wide_profile("IRL", [{"gmr_id": "a", "name": "Euroblue Ltd", "postal_code": "T12 T266"}],
                      ROWS, {"seats": ["IE053"], "wiki": ["Q1"]})
     bare = p.without_context()
-    assert not (bare.has_context or bare.titles or bare.partners)
-    assert not bare.tenders and bare.tenders_median is None
-    assert bare.seats == ("IE053",) and bare.postal_codes == ("T12 T266",) and bare.wiki == ("Q1",)
+    assert not bare.has_context
+    assert not bare.titles
+    assert not bare.partners
+    assert not bare.tenders
+    assert bare.tenders_median is None
+    assert bare.seats == ("IE053",)
+    assert bare.postal_codes == ("T12 T266",)
+    assert bare.wiki == ("Q1",)
 
 
 def test_v4_extends_v2_column_for_column():
     a = from_contracts("Euroblue Ltd", "IRL", ROWS)
     b = from_contracts("EUROBLUE LIMITED", "IRL", ROWS[:1])
     x = pair_features_v4(a, b)
-    assert FEATURES_V4 == FEATURES_V2 + WIDE_FEATURES and len(x) == len(FEATURES_V4)
+    assert FEATURES_V4 == FEATURES_V2 + WIDE_FEATURES
+    assert len(x) == len(FEATURES_V4)
     v2 = pair_features_v2(a, b, closest=False)
     assert all((_nan(u) and _nan(v)) or u == v for u, v in zip(x, v2))
 
@@ -101,8 +110,10 @@ def test_a_registered_seat_where_the_other_side_works():
 def test_wikidata_agrees_or_conflicts():
     a = wide_profile("IRL", [{"gmr_id": "g", "name": "Euroblue Limited"}], [], {"wiki": ["Q1"]})
     b = wide_profile("IRL", [{"gmr_id": "h", "name": "Euroblue Ltd"}], [], {"wiki": ["Q2"]})
-    assert _x(a, b)["wiki_same"] == 0.0 and _x(a, b)["wiki_conflict"] == 1.0
-    assert _x(a, a)["wiki_same"] == 1.0 and _x(a, a)["wiki_conflict"] == 0.0
+    assert _x(a, b)["wiki_same"] == 0.0
+    assert _x(a, b)["wiki_conflict"] == 1.0
+    assert _x(a, a)["wiki_same"] == 1.0
+    assert _x(a, a)["wiki_conflict"] == 0.0
 
 
 def test_register_facts_on_both_sides_are_not_features():
@@ -132,7 +143,8 @@ def test_partners_shared_tenders_and_co_awards():
                    "member_ids": ("b",)})
     x = _x(a, b)
     assert x["co_awarded"] == 1.0  # b won a contract together with a: a consortium
-    assert x["tender_shared"] == 1.0 and x["partner_shared"] == 1.0
+    assert x["tender_shared"] == 1.0
+    assert x["partner_shared"] == 1.0
 
 
 @pytest.mark.parametrize("a,b,joint,branch", [

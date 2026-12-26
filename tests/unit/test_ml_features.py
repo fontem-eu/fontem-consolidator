@@ -58,18 +58,21 @@ def test_parse_finds_legal_forms(name, core, forms):
 def test_a_legal_form_word_inside_a_name_is_a_word():
     # "sa" mid-name, five tokens from the end, is not a legal form.
     _, core, forms = parse("Casa Sa Nostra Ristorante Pizzeria Bar")
-    assert "sa" in core and not forms
+    assert "sa" in core
+    assert not forms
 
 
 def test_a_lone_legal_form_is_not_stripped_to_nothing():
     _, core, forms = parse("SA")
-    assert core == ["sa"] and not forms
+    assert core == ["sa"]
+    assert not forms
 
 
 def test_holding_and_operating_company_differ_on_legal_form():
     f = _f(Profile("Galp Energia, SGPS, S.A."), Profile("Galp Energia, S.A."))
     assert f["c_ratio"] == 100  # identical cores
-    assert f["lf_conflict"] == 1.0 and f["lf_holding"] == 1.0
+    assert f["lf_conflict"] == 1.0
+    assert f["lf_holding"] == 1.0
 
 
 def test_number_guard_is_the_rule_guard():
@@ -121,9 +124,11 @@ def test_profile_aggregation_and_round_trip():
         ("b1", 5, "PT170", "452100001", "2024", 100), ("b1", 5, None, None, None, 0),
         (None, None, "PT170", "45210000", "2025", None)))
     assert p.contracts == 3
-    assert p.buyers == {"b1": 2} and p.buyer_contracts == {"b1": 5}
+    assert p.buyers == {"b1": 2}
+    assert p.buyer_contracts == {"b1": 5}
     assert p.cpv == {"45210000": 2}  # truncated to 8 digits
-    assert p.nuts == {"PT170": 2} and p.years == {"2024": 1, "2025": 1}
+    assert p.nuts == {"PT170": 2}
+    assert p.years == {"2024": 1, "2025": 1}
     assert p.value_median == pytest.approx(2.0)  # zero and missing prices ignored
     assert Profile.from_json(p.to_json()) == p
     assert not p.without_context().has_context
@@ -166,8 +171,10 @@ async def test_load_profiles_reads_once_and_aggregates():
     assert session.run.await_count == 1
     assert session.run.call_args.kwargs == {"ids": ["A", "G"], "max_contracts": 7}
     assert driver.session.call_args.kwargs == {"database": "neo4j"}
-    assert got["A"].buyers == {"b1": 1} and got["A"].contracts == 1
-    assert got["G"].name == "" and not got["G"].has_context
+    assert got["A"].buyers == {"b1": 1}
+    assert got["A"].contracts == 1
+    assert got["G"].name == ""
+    assert not got["G"].has_context
 
 
 @pytest.mark.asyncio

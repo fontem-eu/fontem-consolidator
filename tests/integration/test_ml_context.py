@@ -47,15 +47,20 @@ async def _seeded(driver):
 @pytest.mark.asyncio
 async def test_the_wide_read_pools_a_cluster_in_full(seeded):
     p = (await load_wide_profiles(seeded, "neo4j", ["A"], max_contracts=200))["A"]
-    assert set(p.member_ids) == {"A", "B"} and p.contracts == 2
+    assert set(p.member_ids) == {"A", "B"}
+    assert p.contracts == 2
     assert set(p.titles) == {"Supply of AdBlue", "Urea deliveries"}
-    assert p.procedures == {"open": 2} and p.tenders_median == 2.0
-    assert p.framework_share == 0.5 and p.single_bidder_share == 0.5
+    assert p.procedures == {"open": 2}
+    assert p.tenders_median == 2.0
+    assert p.framework_share == 0.5
+    assert p.single_bidder_share == 0.5
     assert p.partners == {"P": 1}  # the other winner of k1; B is the cluster itself
     assert set(p.tenders) == {"k1", "k2", "k3"}  # won and lost
     assert p.seats == ("IE053",)  # the country-level LOCATED_IN is not a seat
-    assert p.wiki == ("Q123",) and p.listings == ("IE0000000001",)
-    assert p.postal_codes == ("T12 T266",) and p.cities == ("Cork",)
+    assert p.wiki == ("Q123",)
+    assert p.listings == ("IE0000000001",)
+    assert p.postal_codes == ("T12 T266",)
+    assert p.cities == ("Cork",)
     assert p.legal_form_codes == ("MNQ7",)
     assert p.identifiers == {"vat": ["IE3410573PH"]}
 
@@ -63,4 +68,6 @@ async def test_the_wide_read_pools_a_cluster_in_full(seeded):
 @pytest.mark.asyncio
 async def test_a_single_node_read_keeps_to_the_node(seeded):
     p = (await load_wide_profiles(seeded, "neo4j", ["A"], max_contracts=200, max_hops=0))["A"]
-    assert p.member_ids == ("A",) and p.contracts == 1 and p.titles == ("Urea deliveries",)
+    assert p.member_ids == ("A",)
+    assert p.contracts == 1
+    assert p.titles == ("Urea deliveries",)

@@ -47,7 +47,9 @@ class TestClient:
         client = EncoderClient(URL, 1.0, transport=httpx.MockTransport(_answer([8.1, 2.0])))
         opinion = asyncio.run(client.opinion([("a", "b"), ("c", "d")]))
         assert opinion.model == "company-match-encoder/1"
-        assert opinion.scores == [8.1, 2.0] and opinion.lines == LINES and opinion.ms >= 0
+        assert opinion.scores == [8.1, 2.0]
+        assert opinion.lines == LINES
+        assert opinion.ms >= 0
 
     @pytest.mark.parametrize("handler", [
         lambda r: httpx.Response(503, json={"error": "device busy"}),
@@ -106,7 +108,8 @@ class TestAskEncoder:
         first, second = (c.context["encoder"] for c in candidates)
         assert first == {"model": "company-match-encoder/1", "score": 8.1, "regime": "context",
                          "lines": LINES["context"]}
-        assert second["regime"] == "name_only" and second["lines"] == LINES["name_only"]
+        assert second["regime"] == "name_only"
+        assert second["lines"] == LINES["name_only"]
 
     @pytest.mark.parametrize("client", [None, AsyncMock(opinion=AsyncMock(return_value=None))])
     def test_no_encoder_or_no_opinion_leaves_the_candidates_as_they_were(self, client):
@@ -124,7 +127,8 @@ def test_a_vetoed_pair_is_never_asked_about():
     conflicted.context["ml_cluster_conflict"] = "vat"
     me.properties["vat"] = "PL6481997718"
     assert not ml_match.vetoed(me, clean)
-    assert ml_match.vetoed(me, conflicted) and ml_match.vetoed(me, hard)
+    assert ml_match.vetoed(me, conflicted)
+    assert ml_match.vetoed(me, hard)
 
 
 def _shadowed(score, a="Straumann Aktiebolag", b="Straumann AB", country="SWE",
@@ -172,7 +176,9 @@ class TestResolveInShadow:
         row = record.await_args.kwargs
         assert (row["tree_action"], row["encoder_action"], row["regime"]) == ("noop", "merge",
                                                                               "context")
-        assert row["source_id"] == "A" and row["target_id"] == "B" and row["skipped"] is None
+        assert row["source_id"] == "A"
+        assert row["target_id"] == "B"
+        assert row["skipped"] is None
 
     def test_when_neither_acts_nothing_is_recorded(self):
         record = AsyncMock()
@@ -228,12 +234,14 @@ class TestEitherModelDecides:
 
     def test_the_encoder_alone_past_its_candidate_line_proposes(self):
         decision = self._decide(7.7)
-        assert decision.action == "flag" and decision.details["decided_by"] == ["encoder"]
+        assert decision.action == "flag"
+        assert decision.details["decided_by"] == ["encoder"]
         assert decision.details["encoder_threshold"] == LINES["context"]["candidate"]
 
     def test_the_trees_alone_still_propose(self):
         decision = self._decide(1.0, p=_tree_flag_probability())
-        assert decision.action == "flag" and decision.details["decided_by"] == ["trees"]
+        assert decision.action == "flag"
+        assert decision.details["decided_by"] == ["trees"]
         assert decision.confidence == _tree_flag_probability()
 
     def test_both_past_their_candidate_lines_are_named(self):
@@ -243,7 +251,8 @@ class TestEitherModelDecides:
 
     def test_neither_past_a_line_is_nothing(self):
         decision = self._decide(1.0)
-        assert decision.action == "noop" and decision.details["decided_by"] == []
+        assert decision.action == "noop"
+        assert decision.details["decided_by"] == []
         assert decision.confidence == 0.0
 
     def test_two_companies_by_name_are_proposed_whoever_is_sure(self):
@@ -256,7 +265,8 @@ class TestEitherModelDecides:
         entity, candidate = _shadowed(9.0)
         candidate.context["ml_cluster_conflict"] = "vat"
         decision = asyncio.run(MlCompanyMatch().resolve(entity, candidate))
-        assert decision.action == "noop" and decision.details["skipped"] == "cluster_id_conflict"
+        assert decision.action == "noop"
+        assert decision.details["skipped"] == "cluster_id_conflict"
 
 
 class _Cursor:

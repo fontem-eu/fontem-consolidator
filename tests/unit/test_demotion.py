@@ -166,5 +166,6 @@ class TestRestore:
     def test_a_batch_whose_events_did_not_land_marks_nothing_and_stops(self):
         (asserted, _), decisions, marked = self._run(["auto_assert", "auto_assert", "auto_assert"],
                                                      emitted=1)
-        assert asserted == 0 and not marked
+        assert asserted == 0
+        assert not marked
         assert len(decisions) == 2

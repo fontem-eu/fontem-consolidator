@@ -47,7 +47,9 @@ async def test_population_counts_the_others_in_the_country(seeded):
     ])
     nodes, registered, vats, with_contracts = got["pair"]
     assert nodes == pytest.approx(math.log1p(2))  # C and D; A, B excluded, E is Spanish
-    assert registered == 1 and vats == 2 and with_contracts == 0
+    assert registered == 1
+    assert vats == 2
+    assert with_contracts == 0
     # A name with no node of its own is cleaned in the query, as the sink does.
     assert got["no-node"][0] == pytest.approx(math.log1p(4))
     assert got["no-node"][3] == pytest.approx(math.log1p(1))

@@ -64,10 +64,12 @@ async def test_a_company_looks_for_authorities_and_an_authority_for_companies():
     with patch("src.consolidator.neo4j.client.get_driver", AsyncMock(return_value=driver)):
         out = await rule.find_candidates(_company())
     query = driver.session.return_value.__aenter__.return_value.run.await_args.args[0]
-    assert "MATCH (o:Authority)" in query and "apoc.text.clean($name) AS clean" in query
+    assert "MATCH (o:Authority)" in query
+    assert "apoc.text.clean($name) AS clean" in query
     assert [(c.entity.entity_type, c.entity.id) for c in out] == [("Authority", "a-1")]
     assert out[0].context == {"twins": 1, "same_side": 1}
-    assert "COUNT {" in query and "MATCH (s:Company)" in query
+    assert "COUNT {" in query
+    assert "MATCH (s:Company)" in query
 
     driver = _fake_driver([{"o": {"gmr_id": "c-1", "name": "Lejre Kommune", "country": "DNK"},
                             "twins": 1, "same_side": 1}])
@@ -96,7 +98,8 @@ async def _resolve(entity, other, twins=1, same_side=1):
 @pytest.mark.asyncio
 async def test_a_name_unique_on_both_labels_is_asserted_across_them():
     d = await _resolve(_company(), _authority())
-    assert d.action == "merge" and d.details["assert_reason"] == "unique_name"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "unique_name"
     assert (d.entity_type, d.target_type, d.target_label) == ("Company", "Authority", "Authority")
     assert (d.source_id, d.target_id) == ("c-1", "a-1")
 
@@ -104,21 +107,24 @@ async def test_a_name_unique_on_both_labels_is_asserted_across_them():
 @pytest.mark.asyncio
 async def test_from_the_authority_side_the_target_is_the_company():
     d = await _resolve(_authority(), _company())
-    assert d.action == "merge" and (d.entity_type, d.target_type) == ("Authority", "Company")
+    assert d.action == "merge"
+    assert (d.entity_type, d.target_type) == ("Authority", "Company")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("twins,same_side", [(2, 1), (1, 2), (at.MAX_TWINS + 1, 1)])
 async def test_a_name_more_than_one_node_carries_is_only_proposed(twins, same_side):
     d = await _resolve(_company(), _authority(), twins=twins, same_side=same_side)
-    assert d.action == "flag" and d.details["assert_reason"] is None
+    assert d.action == "flag"
+    assert d.details["assert_reason"] is None
 
 
 @pytest.mark.asyncio
 async def test_uniqueness_is_counted_per_label_whichever_side_runs():
     # Authority side: its own label has 2 (same_side), the companies 1.
     d = await _resolve(_authority(), _company(), twins=1, same_side=2)
-    assert d.details["authorities_with_name"] == 2 and d.details["companies_with_name"] == 1
+    assert d.details["authorities_with_name"] == 2
+    assert d.details["companies_with_name"] == 1
     assert d.action == "flag"
 
 
@@ -134,14 +140,16 @@ async def test_a_template_an_identifier_corroborates_is_asserted():
     name = "Powiatowy Zakład Opieki Zdrowotnej"
     d = await _resolve(_company(name, vat="PL6641000000"),
                        _authority(name, national_id="NIP 664-100-00-00"), twins=3, same_side=4)
-    assert d.action == "merge" and d.details["assert_reason"] == "identifier"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "identifier"
 
 
 @pytest.mark.asyncio
 async def test_the_same_postal_code_is_a_locality_match():
     d = await _resolve(_company(postal_code="4000"), _authority(postal_code="4000"),
                        twins=2, same_side=2)
-    assert d.action == "merge" and d.details["assert_reason"] == "locality"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "locality"
 
 
 @pytest.mark.asyncio
@@ -154,7 +162,8 @@ async def test_a_short_uncorroborated_name_is_only_proposed():
 async def test_a_short_name_with_a_body_and_a_place_is_asserted_when_unique():
     d = await _resolve(_company("Miasto Konin", country="POL"),
                        _authority("MIASTO KONIN", country="POL"))
-    assert d.action == "merge" and d.details["assert_reason"] == "unique_name"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "unique_name"
 
 
 @pytest.mark.asyncio
@@ -174,21 +183,24 @@ async def test_a_connective_is_no_place(company, authority):
 async def test_a_kind_of_body_in_either_spelling_names_a_place():
     d = await _resolve(_company("MIASTOKONIN", country="POL"),
                        _authority("Miasto Konin", country="POL"))
-    assert d.action == "merge" and d.details["assert_reason"] == "unique_name"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "unique_name"
 
 
 @pytest.mark.asyncio
 async def test_a_short_name_an_identifier_corroborates_is_asserted():
     d = await _resolve(_company("Stimpex", vat="RO326768"),
                        _authority("STIMPEX", national_id="RO326768"), twins=2)
-    assert d.action == "merge" and d.details["assert_reason"] == "identifier"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "identifier"
 
 
 @pytest.mark.asyncio
 async def test_the_same_lei_corroborates():
     d = await _resolve(_company("ALFA SRL", lei="815600AAAA"),
                        _authority("Alfa srl", lei="815600aaaa"))
-    assert d.action == "merge" and d.details["assert_reason"] == "identifier"
+    assert d.action == "merge"
+    assert d.details["assert_reason"] == "identifier"
 
 
 @pytest.mark.parametrize("name", [
@@ -305,4 +317,5 @@ async def test_a_correction_across_labels_matches_both_nodes():
             reason="x", to_label="Authority",
         ))
     q = session.run.await_args.args[0]
-    assert "(a:Company {gmr_id: $from})" in q and "(b:Authority {authority_id: $to})" in q
+    assert "(a:Company {gmr_id: $from})" in q
+    assert "(b:Authority {authority_id: $to})" in q
