@@ -17,9 +17,10 @@ from neo4j import AsyncDriver
 from src.config import settings
 from src.consolidator import actions, eventlog
 from src.consolidator.holders.decide import ASSERT, Decision
+from src.consolidator.holders.graph import LANE_METHOD
 from src.consolidator.rules.base import Decision as RuleDecision
 
-RULE = "ml_shareholder_match"
+RULE = LANE_METHOD
 PRODUCER = "fontem-consolidator-holders"
 
 
