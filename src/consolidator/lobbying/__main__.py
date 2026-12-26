@@ -139,8 +139,9 @@ def main(argv: list[str] | None = None) -> None:
     opts = parser.parse_args(argv)
     if opts.write and (opts.dump or opts.pool):
         parser.error("--write reads the graph and decides: leave out --dump and --pool")
-    dumped = read_dump(opts.pool, set(opts.only.split(",")) if opts.only else None) \
-        if opts.pool else None
+    dumped = None
+    if opts.pool:
+        dumped = read_dump(opts.pool, set(opts.only.split(",")) if opts.only else None)
     path = opts.dump or opts.report
     with (open(path, "w", encoding="utf-8") if path else open("/dev/null", "w",
                                                                encoding="utf-8")) as report:
