@@ -31,7 +31,8 @@ def test_a_name_legal_form_aside_and_an_acronym_are_the_same_name():
     agache = Candidate("a", "FINANCIERE AGACHE")
     cnce = Candidate("c", "Caisse Nationale des Caisses d'Epargne")
     x = features(record("Financière Agache SA", agache))["a"]
-    assert x[AT["n_exact"]] == 1.0 and x[AT["n_extra_holder"]] == 0.0
+    assert x[AT["n_exact"]] == 1.0
+    assert x[AT["n_extra_holder"]] == 0.0
     assert features(record("CNCE", cnce))["c"][AT["n_acronym"]] == 1.0
 
 
@@ -46,7 +47,8 @@ def test_competition_counts_the_candidates_named_alike():
     sofinas = [Candidate("b", "SOFINA", country="BEL"), Candidate("f", "SOFINA SAS", country="FRA"),
                Candidate("x", "Sofinnova")]
     x = features(record("SOFINA", *sofinas))
-    assert x["b"][AT["c_alike"]] == 1.0 and x["b"][AT["c_pool"]] == 3.0
+    assert x["b"][AT["c_alike"]] == 1.0
+    assert x["b"][AT["c_pool"]] == 3.0
 
 
 def test_legal_forms_of_two_families_clash_and_french_forms_do_not():
@@ -57,7 +59,8 @@ def test_legal_forms_of_two_families_clash_and_french_forms_do_not():
 
 
 def test_a_name_with_no_word_of_its_own_is_generic():
-    assert generic(["Company"]) and generic(["Holding SA"])
+    assert generic(["Company"])
+    assert generic(["Holding SA"])
     assert not generic(["Holding Tivoly"])
 
 
@@ -143,9 +146,11 @@ def test_an_assertion_goes_the_engines_way_and_a_proposal_is_a_flag():
 def test_the_shipped_model_reproduces_scikit_learn():
     shipped = ml_model.load(MODEL)
     golden = json.loads((_FIXTURES / "shareholder_match_v1_golden.json").read_text())
-    assert golden["model"] == MODEL.name and shipped.features == FEATURES
+    assert golden["model"] == MODEL.name
+    assert shipped.features == FEATURES
     rows = golden["rows"]
-    assert len(rows) >= 100 and any(v is None for row in rows for v in row["x"])
+    assert len(rows) >= 100
+    assert any(v is None for row in rows for v in row["x"])
     for row in rows:
         x = [math.nan if v is None else v for v in row["x"]]
         assert shipped.probability(x) == pytest.approx(row["p"], abs=1e-9)
