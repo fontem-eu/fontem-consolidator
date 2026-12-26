@@ -205,3 +205,18 @@ def test_a_groups_name_without_a_legal_form_is_only_proposed():
     assert deciding.brand(rec, x)
     decided = deciding.decide(rec, group[:1], {"a": 0.999}, x, BARS)
     assert [d.action for d in decided] == [deciding.PROPOSE]
+
+
+def test_a_holder_named_as_its_issuer_is_never_asserted():
+    c = Candidate("c", "Groupe Visiodent", hop=1)
+    rec = Record(gmr_id="r", issuer="i", names=("GROUPE VISIODENT",),
+                 stakes=({"as_of": "2013-12-31"},), issuer_name="GROUPE VISIODENT",
+                 candidates=(c,))
+    assert deciding.vetoed(rec, c, features(rec)["c"]) == "issuer_name"
+
+
+def test_a_lookalike_the_model_gives_some_odds_holds_the_assertion_back():
+    group = [Candidate("a", "Amundi SA", hop=1), Candidate("g", "Amundi Group", hop=1)]
+    rec = record("Amundi (Crédit Agricole AM / Société Générale AM)", *group)
+    decided = deciding.decide(rec, group, {"a": 0.999, "g": 0.44}, features(rec), BARS)
+    assert {(d.gmr_id, d.action) for d in decided} == {("a", deciding.PROPOSE)}
