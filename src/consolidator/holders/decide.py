@@ -84,17 +84,22 @@ def last_year(record: Record) -> float:
     return max(years) if years else float("nan")
 
 
+def _on(x: list[float], feature: str) -> bool:
+    """A 0/1 feature set (NaN is not)."""
+    return x[_AT[feature]] > 0.5
+
+
 def vetoed(record: Record, candidate: Candidate, x: list[float]) -> str | None:
     """Why a candidate is never asserted, or None."""
     checks = (
-        ("form_country", x[_AT["f_clash"]] == 1.0),
-        ("form_family", x[_AT["f_form_clash"]] == 1.0),
+        ("form_country", _on(x, "f_clash")),
+        ("form_family", _on(x, "f_form_clash")),
         ("created_after", bool(candidate.created) and
          last_year(record) - float(candidate.created[:4]) < -CREATED_AFTER),
-        ("minted_untied", x[_AT["k_minted"]] == 1.0 and candidate.hop is None),
-        ("funds_not_fund", x[_AT["f_funds"]] == 1.0 and not candidate.fund),
-        ("generic_name", x[_AT["f_generic"]] == 1.0),
-        ("alias_untied", x[_AT["n_alias"]] == 1.0 and candidate.hop is None),
+        ("minted_untied", _on(x, "k_minted") and candidate.hop is None),
+        ("funds_not_fund", _on(x, "f_funds") and not candidate.fund),
+        ("generic_name", _on(x, "f_generic")),
+        ("alias_untied", _on(x, "n_alias") and candidate.hop is None),
         ("holder_more_specific", bool(more_specific(list(record.names), candidate))),
         ("bracket", bracket_clash(list(record.names), candidate)),
         ("candidate_more_specific", bool(less_specific(list(record.names), candidate))),
@@ -120,7 +125,7 @@ def brand(record: Record, x: dict[str, list[float]]) -> bool:
     if any(forms(n) for n in record.names):
         return False
     family = {core(c.name) for c in record.candidates
-              if x[c.gmr_id][_AT["n_cover_holder"]] == 1.0}
+              if x[c.gmr_id][_AT["n_cover_holder"]] > WHOLE}
     return len(family) >= BRAND
 
 
@@ -128,6 +133,8 @@ def brand(record: Record, x: dict[str, list[float]]) -> bool:
 LOOKALIKE_ODDS = 0.5
 #: Differently named companies of a pool that bear all of a form-less name's words: a group.
 BRAND = 6
+#: A share of the holder's words over this is all of them.
+WHOLE = 0.999
 
 
 def lookalikes(chosen: list[Candidate], short: list[Candidate], x: dict[str, list[float]],

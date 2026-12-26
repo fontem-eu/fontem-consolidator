@@ -81,9 +81,13 @@ def plain(text: str | None) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", text.replace(".", "")).split())
 
 
+#: What a name says in brackets.
+BRACKETS = re.compile(r"\([^)]*\)")
+
+
 def core(name: str | None) -> str:
     """A name without its brackets and legal forms."""
-    return " ".join(_FORMS.sub(" ", plain(re.sub(r"\([^)]*\)", " ", name or ""))).split())
+    return " ".join(_FORMS.sub(" ", plain(BRACKETS.sub(" ", name or ""))).split())
 
 
 def initials(name: str | None) -> str:
@@ -148,28 +152,36 @@ class _Names:  # pylint: disable=too-many-instance-attributes
     extra_candidate: int = 0
 
 
+def _pair(a_name: str, b_name: str, alias: bool) -> _Names | None:
+    """How alike two names are; None if either is empty once its forms are aside."""
+    a, b = core(a_name), core(b_name)
+    if not a or not b:
+        return None
+    wa, wb = set(a.split()), set(b.split())
+    joined_a, joined_b = a.replace(" ", ""), b.replace(" ", "")
+    exact = joined_a == joined_b
+    acronym = (joined_a == initials(b_name) and len(a) >= 2) or \
+        (joined_b == initials(a_name) and len(b) >= 2)
+    return _Names(
+        fuzz.token_set_ratio(a, b) / 100, fuzz.token_sort_ratio(a, b) / 100,
+        fuzz.partial_ratio(a, b) / 100, exact, acronym, len(wa & wb) / len(wa | wb),
+        len(wa & wb) / len(wa), len(wa & wb) / len(wb), a.split()[0] == b.split()[0],
+        alias and (exact or acronym),
+        0 if exact else sum(w not in joined_b for w in wa - wb - _SMALL),
+        0 if exact else sum(w not in joined_a for w in wb - wa - _SMALL))
+
+
+def _rank(n: _Names) -> tuple:
+    return n.exact, n.acronym, n.set, n.sort
+
+
 def _compare(ours: list[str], theirs: list[str]) -> _Names:
+    """The most alike pair of a holder's names and a candidate's (its name, then aliases)."""
     best = _Names()
     for a_name in ours:
-        a = core(a_name)
         for i, b_name in enumerate(theirs):
-            b = core(b_name)
-            if not a or not b:
-                continue
-            wa, wb = set(a.split()), set(b.split())
-            exact = a.replace(" ", "") == b.replace(" ", "")
-            joined_a, joined_b = a.replace(" ", ""), b.replace(" ", "")
-            acronym = (a.replace(" ", "") == initials(b_name) and len(a) >= 2) or \
-                (b.replace(" ", "") == initials(a_name) and len(b) >= 2)
-            found = _Names(
-                fuzz.token_set_ratio(a, b) / 100, fuzz.token_sort_ratio(a, b) / 100,
-                fuzz.partial_ratio(a, b) / 100, exact, acronym, len(wa & wb) / len(wa | wb),
-                len(wa & wb) / len(wa), len(wa & wb) / len(wb), a.split()[0] == b.split()[0],
-                i > 0 and (exact or acronym),
-                0 if exact else sum(w not in joined_b for w in wa - wb - _SMALL),
-                0 if exact else sum(w not in joined_a for w in wb - wa - _SMALL))
-            if (found.exact, found.acronym, found.set, found.sort) > \
-                    (best.exact, best.acronym, best.set, best.sort):
+            found = _pair(a_name, b_name, i > 0)
+            if found is not None and _rank(found) > _rank(best):
                 best = found
     return best
 
@@ -177,8 +189,7 @@ def _compare(ours: list[str], theirs: list[str]) -> _Names:
 def forms(name: str | None, french: bool = True) -> set[str]:
     """The families of the legal forms a name carries; ``french`` False: of a company of
     another country, whose SA and SE are not one family ("Allianz SE" is no "Allianz SA")."""
-    found = [w for w in plain(re.sub(r"\([^)]*\)", " ", name or "")).split()
-             if w in _FORM_FAMILIES]
+    found = [w for w in plain(BRACKETS.sub(" ", name or "")).split() if w in _FORM_FAMILIES]
     return {_FORM_FAMILIES[w] if french else w for w in found}
 
 
@@ -261,7 +272,7 @@ _NO_SA = frozenset({"DEU", "AUT", "GBR", "IRL", "USA", "NLD", "SWE", "DNK", "NOR
 def sa_abroad(names: list[str], c: Candidate) -> bool:
     """A holder named "SA" and a candidate of a country with no such form."""
     return c.country in _NO_SA and any(
-        "sa" in plain(re.sub(r"\([^)]*\)", " ", n)).split() for n in names)
+        "sa" in plain(BRACKETS.sub(" ", n)).split() for n in names)
 
 
 def form_clash(names: list[str], c: Candidate) -> bool:

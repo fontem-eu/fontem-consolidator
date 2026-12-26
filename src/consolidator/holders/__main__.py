@@ -50,6 +50,24 @@ def judged(record, tree_model) -> tuple[list[deciding.Decision], dict]:
     return decisions, said
 
 
+async def _one(driver, d: dict, tree_model, opts: argparse.Namespace,
+               report) -> collections.Counter:
+    """One record with its pool: dumped, or decided (and written)."""
+    if opts.dump:
+        report.write(json.dumps(d, default=str) + "\n")
+        return collections.Counter({"records dumped": 1})
+    record = graph.to_record(d)
+    decisions, said = judged(record, tree_model)
+    counts = collections.Counter({"records": 1})
+    counts.update(f"{x.action}ed" for x in decisions)
+    if report is not None:
+        report.write(json.dumps(said, default=str) + "\n")
+    if opts.write and decisions:
+        funds = {c.gmr_id for c in record.candidates if c.fund}
+        counts.update(await write(driver, record.gmr_id, decisions, funds))
+    return counts
+
+
 async def run(opts: argparse.Namespace, report) -> dict[str, int]:
     tree_model = None if opts.dump else ml_model.load(opts.model or MODEL)
     driver = await get_driver()
@@ -60,21 +78,8 @@ async def run(opts: argparse.Namespace, report) -> dict[str, int]:
             recs = recs[:opts.limit]
         started = time.monotonic()
         for i in range(0, len(recs), CHUNK):
-            chunk = await graph.pools(driver, recs[i:i + CHUNK])
-            for d in chunk:
-                if opts.dump:
-                    report.write(json.dumps(d, default=str) + "\n")
-                    totals["records dumped"] += 1
-                    continue
-                record = graph.to_record(d)
-                decisions, said = judged(record, tree_model)
-                totals["records"] += 1
-                totals.update(f"{x.action}ed" for x in decisions)
-                if report is not None:
-                    report.write(json.dumps(said, default=str) + "\n")
-                if opts.write and decisions:
-                    funds = {c.gmr_id for c in record.candidates if c.fund}
-                    totals.update(await write(driver, record.gmr_id, decisions, funds))
+            for d in await graph.pools(driver, recs[i:i + CHUNK]):
+                totals.update(await _one(driver, d, tree_model, opts, report))
             logger.info("holders: {n}/{t} records, {c} ({s:.0f}s)", n=min(i + CHUNK, len(recs)),
                         t=len(recs), c=dict(totals), s=time.monotonic() - started)
     finally:

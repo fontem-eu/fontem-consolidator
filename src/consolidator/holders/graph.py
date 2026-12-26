@@ -24,7 +24,7 @@ from collections import defaultdict
 from neo4j import READ_ACCESS, AsyncDriver, Query
 
 from src.config import settings
-from src.consolidator.holders.features import Candidate, Record, plain
+from src.consolidator.holders.features import BRACKETS, Candidate, Record, plain
 
 DATASET = "fr-info-financiere"
 TEXT_COMPANY, TEXT_FUND = 15, 5
@@ -85,7 +85,7 @@ _STOP = frozenset({"m", "mme", "sa", "sas", "se", "de", "du", "la", "le", "et", 
 
 def lucene(name: str) -> str:
     """A name as a full-text query: its words, those in brackets too, fuzzy past four letters."""
-    words = [w for w in re.sub(r"[^\w]+", " ", re.sub(r"\(.*?\)", " ", plain(name))).split()
+    words = [w for w in re.sub(r"[^\w]+", " ", BRACKETS.sub(" ", plain(name))).split()
              if len(w) > 1 and w not in _STOP]
     return " ".join(f"{w}~1" if len(w) > 4 else w for w in words[:6])
 
