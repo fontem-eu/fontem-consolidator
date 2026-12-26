@@ -5,7 +5,8 @@ names, with its ``owns`` edge (``source_dataset`` fr-info-financiere) to the
 issuer; the edge carries its stakes (JSON) and the groups the table counts it
 in. Its pool, loose on purpose (the model decides, not the pool):
 
-- around the issuer, across its SAME_AS twins: the companies and funds that
+- around the issuer, across its SAME_AS twins (the links this lane drew aside):
+  the companies and funds that
   OWN it, are DIRECTOR_OF it or that it is SUBSIDIARY_OF (hop 1), the same
   around those (hop 2), and the SAME_AS twins of all of them;
 - by name: the full-text indexes ``search_company`` (15) and ``search_fund`` (5).
@@ -27,6 +28,10 @@ from src.config import settings
 from src.consolidator.holders.features import BRACKETS, Candidate, Record, plain
 
 DATASET = "fr-info-financiere"
+#: The method of the SAME_AS links this lane draws. Its reads leave them out: a link it drew
+#: would otherwise add a twin to the company it linked, and change that company's features
+#: (and so the lane's next decision) on the strength of the lane's own guess.
+LANE_METHOD = "ml_shareholder_match"
 TEXT_COMPANY, TEXT_FUND = 15, 5
 #: At most this many hop-1 neighbours are walked again for hop 2.
 HOP2_FROM = 500
@@ -61,7 +66,8 @@ RETURN DISTINCT n.gmr_id AS gmr_id, rel
 TWINS = f"""
 UNWIND $ids AS id
 {_NODE}
-MATCH (x)-[same:SAME_AS]-(t) WHERE t:Company OR t:InvestmentFund
+MATCH (x)-[same:SAME_AS]-(t) WHERE (t:Company OR t:InvestmentFund)
+  AND coalesce(same.method, '') <> $lane
 RETURN id, collect(DISTINCT t.gmr_id) AS twins
 """
 TEXT = """
@@ -71,7 +77,7 @@ RETURN node.gmr_id AS gmr_id, score LIMIT $limit
 FACTS = f"""
 UNWIND $ids AS id
 {_NODE.replace("x", "n")}
-OPTIONAL MATCH (n)-[same:SAME_AS]-(t)
+OPTIONAL MATCH (n)-[same:SAME_AS]-(t) WHERE coalesce(same.method, '') <> $lane
 WITH n, id, count(DISTINCT t) AS twins
 RETURN id, 'InvestmentFund' IN labels(n) AS fund, n.name AS name, n.aliases AS aliases,
        n.country AS country, n.lei AS lei, n.registered_as AS register,
@@ -129,7 +135,7 @@ async def neighbourhood(driver: AsyncDriver, issuer: str) -> tuple[dict[str, dic
     for g, v in two.items():
         hood.setdefault(g, {"hop": 2, "rels": sorted(v)})
     if hood:
-        for r in await _rows(driver, TWINS, ids=sorted(hood)):
+        for r in await _rows(driver, TWINS, ids=sorted(hood), lane=LANE_METHOD):
             for twin in r["twins"]:
                 hood.setdefault(twin, {"hop": hood[r["id"]]["hop"],
                                        "rels": hood[r["id"]]["rels"] + ["twin"]})
@@ -164,7 +170,8 @@ async def pools(driver: AsyncDriver, recs: list[dict]) -> list[dict]:
     ids = sorted({g for rec in recs for g in rec["cands"]})
     facts = {}
     for i in range(0, len(ids), 1000):
-        for r in await _rows(driver, FACTS, ids=ids[i:i + 1000], dataset=DATASET):
+        for r in await _rows(driver, FACTS, ids=ids[i:i + 1000], dataset=DATASET,
+                             lane=LANE_METHOD):
             if not r["record"]:
                 facts[r["id"]] = {k: r[k] for k in ("fund", "name", "aliases", "country", "lei",
                                                     "register", "created", "active", "twins",

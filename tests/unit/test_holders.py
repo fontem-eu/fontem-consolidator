@@ -11,6 +11,7 @@ import pytest
 from src.consolidator.holders import decide as deciding
 from src.consolidator.holders.features import (
     FEATURES, Candidate, Record, features, form_clash, generic, shortlist)
+from src.consolidator.holders import graph
 from src.consolidator.holders.graph import lucene, to_record
 from src.consolidator.holders.write import RULE, rule_decision
 from src.consolidator.ml import model as ml_model
@@ -220,3 +221,10 @@ def test_a_lookalike_the_model_gives_some_odds_holds_the_assertion_back():
     rec = record("Amundi (Crédit Agricole AM / Société Générale AM)", *group)
     decided = deciding.decide(rec, group, {"a": 0.999, "g": 0.44}, features(rec), BARS)
     assert {(d.gmr_id, d.action) for d in decided} == {("a", deciding.PROPOSE)}
+
+
+def test_the_lanes_own_links_are_left_out_of_what_it_reads():
+    assert RULE == graph.LANE_METHOD
+    for query in (graph.TWINS, graph.FACTS):
+        assert "same.method" in query
+        assert "$lane" in query
