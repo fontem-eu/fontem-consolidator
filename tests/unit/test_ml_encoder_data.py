@@ -84,7 +84,7 @@ class TestNameVariants:
 
     def test_two_names_under_one_number_are_a_match(self):
         (a, b, va, vb), = build_name_variants.matches(self.FIRMS, random.Random(1))
-        assert {a, b} == self.FIRMS["PL1"]
+        assert self.FIRMS["PL1"] == {a, b}
         assert va == "PL1"
         assert vb == "PL1"
 
