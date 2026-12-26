@@ -978,3 +978,47 @@ python -m ml.train_cover src/consolidator/ml/models/contract_cover_fr_v1.json \
     --register decp-fr --base work/base_by_buyer.tsv.gz \
     --population contested=26951 confident=104698 low=43661 uncertain=14166 --threshold 0.9
 ```
+
+# Shareholder model (`shareholder_match_v1.json`, src/consolidator/holders)
+
+Links each company an owners' table of a French listed company's annual report names (a record
+fontem-api's `holders` step mints, keyed by issuer and name, with an `owns` edge to the issuer)
+to the company in the graph it is. Persons and families never reach the graph (owner,
+2026-12-25), so the lane only ever sees companies. Release `ml/releases/shareholder-match-v1.json`
+(MinIO `s3://ml-datasets/shareholder-match/v1/`).
+
+- **Pool** (`holders/graph.py`), loose on purpose: around the issuer across its SAME_AS twins
+  (owners, corporate directors, parents; two hops; their twins) and by name (full text,
+  `search_company` 15, `search_fund` 5). Never: the issuer, its subsidiaries, other records.
+  2,280 records, median 34 candidates.
+- **Shortlist and features** (`holders/features.py`): the six best by a cheap order (name
+  likeness, a tie bonus); 45 features of names, competition, tie, the candidate, forms,
+  countries, dates and the record.
+- **Labels** (`ml/holder_labelling_brief.md`, `ml/holder_dossiers.py`): 1,338 cases in four
+  rounds. r1 and r2 at random (400 each), r3 every unlabelled record the r2 model asserted
+  (516), r4 the 22 left for the final model. A second labeller on 60 cases a round: 158 of
+  164 decided cases agree. Two adjudicated corrections (`ml/holder_label_corrections.json`).
+  Records under an issuer whose company link was known wrong on 2026-12-25 are left out
+  (`ml/holder_wrong_issuers_2026-12-25.json`): their pools are not the ones the job sees.
+- **Decision** (`holders/decide.py`): only candidates tied to the issuer are asserted, behind
+  vetoes and record-level rules; the rest above `candidate` is proposed.
+- **Thresholds** (`python -m ml.train_holders`): `auto` is the lowest score at which the rule
+  asserts no labelled-wrong link out of fold, a *likely* "different" counted as wrong.
+
+Measured (2026-12-26):
+
+| | records | links asserted | wrong |
+|---|---:|---:|---:|
+| r1 model on r2 (held out, random) | 364 | 131 | 0 |
+| r2 model on r3 (held out, every assertion) | 502 | 492 | 0 |
+| final model, out of fold by issuer | 1,239 | 692 | 0 |
+| final model over the population | 2,249 | 714 | (all hand-checked) |
+
+Zero wrong in 692 bounds the share of false links below 0.43% (95%); the 714 links on
+today's records were each checked by a label (or by hand for 2). New records (next year's
+reports) are where the residual risk is. Recall: 55% of the records that have a company in
+the graph get it asserted; 837 more links are proposed for review, 92% of them right on r2.
+
+Retrain: dump the pools from the graph (`python -m src.consolidator.holders --dump pool.jsonl`),
+label new cases (`ml.holder_dossiers`), `ml.train_holders` with every round, check with
+`ml.eval_holders` on a round the model was not trained on, `ml.publish --name shareholder-match`.

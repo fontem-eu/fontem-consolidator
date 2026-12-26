@@ -37,3 +37,10 @@ coverDecpFr:
   suspended: false
   write: false
   schedule: "30 7 * * 1"
+# The shareholder job (templates/holders-cronjob.yaml), after fontem-api's
+# etl-info-financiere (08:15). Off by default; write: false is a read-only dry run.
+holders:
+  enabled: false
+  suspended: false
+  write: false
+  schedule: "45 9 * * *"

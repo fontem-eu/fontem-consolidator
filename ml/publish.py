@@ -23,6 +23,16 @@ from pathlib import Path
 BUCKET = "ml-datasets"
 DEFAULT_NAME = "company-match"
 SOURCES = {
+    "holder-pool": "fontem-prod stats store + Neo4j (read-only), 2026-12-25: every company holder "
+                   "record of info-financière's owners' tables (fontem-api infofin.company_shareholder, "
+                   "info-financiere-parser 0.4.0 party company) with its candidate pool "
+                   "(the pool of src/consolidator/holders/graph.py, computed over the SQL records "
+                   "before they were on the graph; `python -m src.consolidator.holders --dump` "
+                   "gives it from the graph since)",
+    "holder-cases": "labelling cases of rounds r1-r4 (ml/holder_dossiers.py): a record and the "
+                    "six candidates shown, by letter",
+    "holder-labels": "hand labels of those cases (ml/holder_labelling_brief.md), one line a case "
+                     "and labeller (labels-NN, a second labeller labels-NNb)",
     "base-pt": "BASE contract register bulk files 2024+2025 (base.gov.pt, IMPIC open data); "
                "suppliers with legal-person NIFs only; labels = same NIF",
     "graph": "fontem-shared Neo4j (TED suppliers, GLEIF records); labels = canonical VAT / LEI",
