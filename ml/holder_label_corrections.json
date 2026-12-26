@@ -1,0 +1,20 @@
+[
+ {
+  "case": "ho-fe2a4fd95c",
+  "same": [
+   "A",
+   "D"
+  ],
+  "certainty": "likely",
+  "reason": "the brief of round 1 told labellers to mark an issuer-controlled holder (a cross-holding) as no holder; identity is the question: Nord-Sumatra Investissements S.A. (Luxembourg register, A) and the AMF record tied to the issuer (D) are the record's company"
+ },
+ {
+  "case": "ho-b8a5c9f7b5",
+  "same": [
+   "B",
+   "F"
+  ],
+  "certainty": "likely",
+  "reason": "Half Moon Properties Ltd: the UK register's HALF MOON PROPERTIES LIMITED (B) has the exact distinctive name and the form of its country, beside the AMF record F"
+ }
+]

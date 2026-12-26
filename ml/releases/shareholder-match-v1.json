@@ -1,0 +1,37 @@
+{
+  "name": "shareholder-match",
+  "version": "1",
+  "files": [
+    {
+      "file": "shareholder_match_v1.json",
+      "sha256": "ab0cb00c785a5825d1a94d97ff58ca9bfcaeb611bd4470d7e58e6748403f83d1",
+      "bytes": 493859,
+      "object": "s3://ml-datasets/shareholder-match/v1/shareholder_match_v1.json"
+    },
+    {
+      "file": "holder-pool-v1.jsonl.gz",
+      "sha256": "2faeac73083b952972cb558ecad1cb6ce34a65ea06e7e7f62c285156f080d6d3",
+      "bytes": 4285214,
+      "rows": 2280,
+      "source": "fontem-prod stats store + Neo4j (read-only), 2026-12-25: every company holder record of info-financière's owners' tables (fontem-api infofin.company_shareholder, info-financiere-parser 0.4.0 party company) with its candidate pool (the pool of src/consolidator/holders/graph.py, computed over the SQL records before they were on the graph; `python -m src.consolidator.holders --dump` gives it from the graph since)",
+      "object": "s3://ml-datasets/shareholder-match/v1/holder-pool-v1.jsonl.gz"
+    },
+    {
+      "file": "holder-cases-v1.jsonl.gz",
+      "sha256": "628d056c76393fa5d514fc92b0512108a808c1c49933acc5adc5381435585cd5",
+      "bytes": 208571,
+      "rows": 1338,
+      "source": "labelling cases of rounds r1-r4 (ml/holder_dossiers.py): a record and the six candidates shown, by letter",
+      "object": "s3://ml-datasets/shareholder-match/v1/holder-cases-v1.jsonl.gz"
+    },
+    {
+      "file": "holder-labels-v1.jsonl.gz",
+      "sha256": "d01eb3ffef7957ce874b34260fd26f5706f43b13b93910df39300019875a859e",
+      "bytes": 60069,
+      "rows": 1518,
+      "source": "hand labels of those cases (ml/holder_labelling_brief.md), one line a case and labeller (labels-NN, a second labeller labels-NNb)",
+      "object": "s3://ml-datasets/shareholder-match/v1/holder-labels-v1.jsonl.gz"
+    }
+  ],
+  "store": "MinIO in fontem-shared (svc/minio:9000), bucket versioning on"
+}

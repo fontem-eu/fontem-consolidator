@@ -1,0 +1,87 @@
+{{- /*
+The holder job (src/consolidator/holders): each company an owners' table of a
+French listed company's annual report names, a record fontem-api's
+etl-info-financiere minted, linked to the company it is. The model decides
+among the record's shortlist; assertions go out as AssertSameAs events through
+the engine's own actions (settled pairs left alone, class conflicts proposed),
+proposals as SAME_AS_CANDIDATE for the review queue.
+
+write false (the default) is a dry run: READ_ACCESS sessions only, counts in
+the log. With write the job needs the event log, so EVENTS_DATABASE_URL is
+always set here, whatever eventEmitEnabled says.
+*/}}
+{{- $holders := .Values.holders | default dict -}}
+{{- if $holders.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  namespace: {{ .Release.Namespace }}
+  name: consolidator-holders
+  labels:
+    app: consolidator-holders
+    component: holders
+spec:
+  suspend: {{ $holders.suspended | default false }}
+  schedule: {{ $holders.schedule | default "45 9 * * *" | quote }}
+  {{- /* A run missed by more than an hour waits for the next day (see the cover job). */}}
+  startingDeadlineSeconds: {{ $holders.startingDeadlineSeconds | default 3600 }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: {{ $holders.deadlineSeconds | default 7200 }}
+      backoffLimit: 3
+      template:
+        metadata:
+          labels:
+            app: consolidator-holders
+            component: holders
+          annotations:
+            linkerd.io/inject: disabled
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: regcred
+          containers:
+            - name: holders
+              image: contribute.void42.internal/fontem/fontem-consolidator:{{ .Values.version }}
+              imagePullPolicy: IfNotPresent
+              command: ["python", "-m", "src.consolidator.holders"{{ if $holders.write }}, "--write"{{ end }}]
+              env:
+                - name: CONSOLIDATOR_NEO4J_URI
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_URI
+                - name: CONSOLIDATOR_NEO4J_USER
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_USER
+                - name: CONSOLIDATOR_NEO4J_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: neo4j-credentials
+                      key: NEO4J_PASSWORD
+                - name: EVENTS_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: fontem-postgres-credentials
+                      key: EVENTS_DATABASE_URL
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: {{ $holders.memRequest | default "512Mi" }}
+                limits:
+                  cpu: "1"
+                  memory: {{ $holders.memLimit | default "2Gi" }}
+          {{- with .Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}
